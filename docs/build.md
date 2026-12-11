@@ -16,7 +16,7 @@ cargo build --release --target x86_64-pc-windows-msvc -p aegis-app -p aegis-sett
 cargo test -p aegis-core -p aegis-compat -p aegis-app
 ```
 
-결과: `target/x86_64-pc-windows-msvc/release/aegis-dock.exe`, `aegis-settings.exe`.
+결과: `target/x86_64-pc-windows-msvc/release/aegis-dock.exe`, `aegis-dock-settings.exe`.
 `CARGO_TARGET_DIR`을 지정한 경우 해당 target 디렉터리 아래에 생성된다.
 
 ## ZIP 패키지
@@ -40,7 +40,7 @@ cargo test -p aegis-core -p aegis-compat -p aegis-app
 스크립트는 프로그램을 실행하거나 설치·자동 실행·레지스트리를 변경하지 않는다.
 `dist/`는 Git 제외 대상이다. 설치된 RocketDock 리소스·설정·모델·개인 파일은 ZIP에 넣지 않는다.
 
-ZIP을 풀고 `aegis-dock.exe`를 실행한다. `aegis-settings.exe`는 같은 폴더에 둔다.
+ZIP을 풀고 `aegis-dock.exe`를 실행한다. `aegis-dock-settings.exe`는 같은 폴더에 둔다.
 설정 파일 기본 위치는 `%APPDATA%\AegisDock\config.toml`이다.
 설정이 없고 RocketDock 설치가 발견되면 기존 설정을 읽어 AegisDock 설정으로 가져온다.
 선택한 스킨/아이콘이 외부 파일을 참조하면 해당 파일은 사용자 PC에 남아 있어야 한다.
