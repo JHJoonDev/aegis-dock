@@ -227,6 +227,17 @@ impl HudWindow {
     }
 }
 
+impl Drop for HudWindow {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.hwnd.0.is_null() && IsWindow(self.hwnd).as_bool() {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
         let create = &*(lp.0 as *const CREATESTRUCTW);
@@ -280,6 +291,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DESTROY => {
             hud.closed = true;
             LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            hud.hwnd = HWND::default();
+            hud.closed = true;
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }

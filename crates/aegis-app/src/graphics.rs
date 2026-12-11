@@ -255,8 +255,9 @@ impl Icons {
         }
         if !self.scaled.contains_key(&entry) {
             // Bound the cache during long fisheye sessions; sources remain available.
-            if self.scaled.len() > 1024 {
+            if self.scaled.len() >= 128 {
                 self.scaled.clear();
+                self.scaled.shrink_to_fit();
             }
             let source = self.sources.get(&cache_key)?;
             let mut scaled = image::imageops::resize(

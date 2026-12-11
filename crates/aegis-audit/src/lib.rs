@@ -157,14 +157,48 @@ pub fn is_forbidden_credential_path(path: &Path) -> bool {
     )
 }
 
+fn is_reparse_or_symlink(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return true;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_reparse_in_chain(path: &Path) -> bool {
+    let mut current = Some(path);
+    let mut depth = 0usize;
+    while let Some(cur) = current {
+        if cur.parent().is_none() {
+            break;
+        }
+        if is_reparse_or_symlink(cur) {
+            return true;
+        }
+        depth += 1;
+        if depth >= 6 {
+            break;
+        }
+        current = cur.parent();
+    }
+    false
+}
+
 fn read_text_safely(path: &Path) -> Option<String> {
     if is_forbidden_credential_path(path) || !path.is_file() {
         return None;
     }
-    if fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(true)
-    {
+    if has_reparse_in_chain(path) {
         return None;
     }
     fs::read_to_string(path).ok()
@@ -965,6 +999,9 @@ pub fn apply_hardening(
         return Err("No change required; setting is already hardened.".into());
     }
     let target = &preview.target_path;
+    if is_forbidden_credential_path(target) || has_reparse_in_chain(target) {
+        return Err("Refusing to modify a credential file or reparse-point target.".into());
+    }
     let raw = fs::read(target).map_err(|e| format!("read settings: {e}"))?;
     let mut doc: serde_json::Map<String, Value> =
         serde_json::from_slice(&raw).map_err(|e| format!("parse settings: {e}"))?;

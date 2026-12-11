@@ -33,7 +33,7 @@ cargo test -p aegis-core -p aegis-compat -p aegis-app
 `dist/AegisDock-<Cargo 버전>-win64.zip`에 프로그램 2개, README, BUILD 안내, MIT LICENSE 공지를 담는다.
 배포본에는 `THIRD_PARTY_NOTICES.md`, `docs/licenses/`의 라이선스 문서,
 글꼴 OFL/LICENSE·출처 manifest와 테마 LICENSE·manifest도 포함한다. 글꼴·테마 이미지는 실행 파일에 내장한다.
-`-Version 0.1.0`으로 패키지 이름의 버전을 지정할 수도 있다.
+`-Version 0.2.0`으로 패키지 이름의 버전을 지정할 수도 있다.
 `-SkipBuild`는 기존 release 파일을 사용하므로 최신 소스로 먼저 빌드해야 한다.
 `-ReleaseDirectory`는 `-SkipBuild`와 함께 사용하며 지정한 기존 두 실행 파일을 재빌드 없이 담는다.
 이 경우에도 x64 PE 검증을 수행한다.
@@ -50,10 +50,10 @@ ZIP을 풀고 `aegis-dock.exe`를 실행한다. `aegis-dock-settings.exe`는 같
 Windows용 Inno Setup 6을 설치한 뒤 기존 ZIP으로 Windows 11 x64용 설치 파일을 만든다. Rust 재빌드는 하지 않는다.
 
 ```powershell
-& '.\scripts\build-installer.ps1' -PackagePath '.\dist\AegisDock-0.1.0-win64.zip'
+& '.\scripts\build-installer.ps1' -PackagePath '.\dist\AegisDock-0.2.0-win64-portable.zip'
 ```
 
-결과: `dist/AegisDock-0.1.0-Setup.exe`와 `.exe.sha256`. 빌드가 끝나면 SHA256을 출력한다.
+결과: `dist/AegisDock-0.2.0-Setup.exe`와 `.exe.sha256`. 빌드가 끝나면 SHA256을 출력한다.
 컴파일러는 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` 등에서 찾는다.
 다른 버전은 `-Version`, 컴파일러 위치는 `-CompilerPath`로 지정한다.
 
@@ -71,12 +71,12 @@ Windows용 Inno Setup 6을 설치한 뒤 기존 ZIP으로 Windows 11 x64용 설�
 직접 작성한 `assets/brand/aegis-dock.svg`가 원본이다. 외부 로고나 RocketDock 이미지는 사용하지 않았다.
 
 ```powershell
-py -3.11 -m venv analysis-work/t175/.venv-brand
-& analysis-work/t175/.venv-brand/Scripts/python.exe -m pip install -r scripts/brand-requirements.txt
-& analysis-work/t175/.venv-brand/Scripts/python.exe scripts/generate_brand.py
+py -3.11 -m venv dist/.venv-brand
+& dist/.venv-brand/Scripts/python.exe -m pip install -r scripts/brand-requirements.txt
+& dist/.venv-brand/Scripts/python.exe scripts/generate_brand.py
 ```
 
 - `assets/brand/aegis-dock.ico`: 앱·설정 창 공통 아이콘.
 - `tray-light.ico`: 밝은 작업 표시줄용 짙은 심볼. `tray-dark.ico`: 어두운 작업 표시줄용 밝은 심볼.
 - 각 ICO에 16/20/24/32/48/64/128/256px PNG 프레임을 포함한다.
-- PNG 미리보기: Git 제외 `analysis-work/t175/brand/`.
+- PNG 미리보기: Git 제외 `dist/brand/`.

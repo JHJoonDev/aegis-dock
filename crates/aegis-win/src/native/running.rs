@@ -85,7 +85,7 @@ impl RunningTracker {
             .into_iter()
             .map(|record| (record.hwnd.0 as usize, record))
             .collect();
-        self.targets.get_mut().clear();
+        // Keep `self.targets` cached across refreshes; `identity()` invalidates `.lnk` entries via mtime.
         Ok(())
     }
     /// Clone the current records in deterministic handle order.
@@ -208,9 +208,9 @@ fn process_identity(pid: u32) -> (Option<PathBuf>, Option<String>) {
         return (None, None);
     };
     let process = Process(handle);
-    let mut buffer = vec![0u16; 32768];
+    let mut buffer = vec![0u16; 1024];
     let mut length = buffer.len() as u32;
-    let path = unsafe {
+    let mut query_ok = unsafe {
         QueryFullProcessImageNameW(
             process.0,
             PROCESS_NAME_WIN32,
@@ -218,8 +218,22 @@ fn process_identity(pid: u32) -> (Option<PathBuf>, Option<String>) {
             &mut length,
         )
     }
-    .ok()
-    .map(|()| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])));
+    .is_ok();
+    if !query_ok {
+        buffer.resize(32768, 0);
+        length = buffer.len() as u32;
+        query_ok = unsafe {
+            QueryFullProcessImageNameW(
+                process.0,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+        }
+        .is_ok();
+    }
+    let path = query_ok
+        .then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])));
     let mut length = 0;
     let _ = unsafe { GetApplicationUserModelId(process.0, &mut length, PWSTR::null()) };
     let aumid = if (1..=32768).contains(&length) {

@@ -72,7 +72,7 @@ fn options() -> Result<Options, String> {
                 )
             }
             Some("--help") | Some("-h") => {
-                println!("aegis-settings [--config PATH] [--smoke] [--screens DIRECTORY]");
+                println!("aegis-dock-settings [--config PATH] [--smoke] [--screens DIRECTORY]");
                 std::process::exit(0);
             }
             _ => return Err(format!("알 수 없는 인수: {}", arg.to_string_lossy())),
@@ -88,6 +88,32 @@ fn emit(webview: &WebView, value: Value) {
         eprintln!("WebView 메시지: {error}");
     }
 }
+fn normalize_repo_key(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+}
+
+fn is_watched_repo(watched: &[std::path::PathBuf], target: &std::path::Path) -> bool {
+    let key = normalize_repo_key(target);
+    !key.is_empty() && watched.iter().any(|p| normalize_repo_key(p) == key)
+}
+
+fn is_allowed_hardening_action(action: &aegis_audit::HardeningAction) -> bool {
+    let Ok(requested) = serde_json::to_value(action) else {
+        return false;
+    };
+    let report = aegis_audit::audit_default();
+    report.findings.iter().any(|finding| {
+        finding
+            .action
+            .as_ref()
+            .and_then(|candidate| serde_json::to_value(candidate).ok())
+            .is_some_and(|val| val == requested)
+    })
+}
+
 fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option<String>) -> Value {
     let audit = aegis_audit::audit_default();
     let repos: Vec<_> = state
@@ -332,6 +358,9 @@ pub fn run() -> Result<(), String> {
                             emit(&webview, firewall_snapshot(&state, false, None));
                         }
                         Message::FirewallHardenPreview { action } => {
+                            if !is_allowed_hardening_action(&action) {
+                                return Err("Refused: hardening action is not present in live audit findings.".into());
+                            }
                             let preview = aegis_audit::preview_hardening(&action)?;
                             emit(
                                 &webview,
@@ -339,6 +368,9 @@ pub fn run() -> Result<(), String> {
                             );
                         }
                         Message::FirewallHardenApply { action } => {
+                            if !is_allowed_hardening_action(&action) {
+                                return Err("Refused: hardening action is not present in live audit findings.".into());
+                            }
                             let backup_dir = state
                                 .path
                                 .parent()
@@ -373,15 +405,24 @@ pub fn run() -> Result<(), String> {
                                 korean,
                             )?;
                             if let Some(dir) = selected {
-                                if !state.config.firewall.watched_repos.contains(&dir) {
-                                    state.config.firewall.watched_repos.push(dir);
-                                    state.config.save(&state.path).map_err(|e| e.to_string())?;
+                                if !is_watched_repo(&state.config.firewall.watched_repos, &dir) {
+                                    let dir_clone = dir.clone();
+                                    let merged = DockConfig::update(&state.path, |cfg| {
+                                        if !is_watched_repo(&cfg.firewall.watched_repos, &dir_clone) {
+                                            cfg.firewall.watched_repos.push(dir_clone.clone());
+                                        }
+                                    })
+                                    .map_err(|e| e.to_string())?;
+                                    state.config = merged;
                                 }
                                 emit(&webview, json!({"kind":"saved", "config":state.config}));
                                 emit(&webview, firewall_snapshot(&state, false, Some("Repository registered.".into())));
                             }
                         }
                         Message::FirewallArmRepo { path, dry_run } => {
+                            if !is_watched_repo(&state.config.firewall.watched_repos, &path) {
+                                return Err("Refused: repository path is not registered in watched_repos.".into());
+                            }
                             let dock_exe = std::env::current_exe()
                                 .map_err(|e| e.to_string())?
                                 .with_file_name("aegis-dock.exe");
@@ -389,10 +430,16 @@ pub fn run() -> Result<(), String> {
                             emit(&webview, firewall_snapshot(&state, false, Some(res.message)));
                         }
                         Message::FirewallDisarmRepo { path, dry_run } => {
+                            if !is_watched_repo(&state.config.firewall.watched_repos, &path) {
+                                return Err("Refused: repository path is not registered in watched_repos.".into());
+                            }
                             let res = aegis_gitguard::disarm_repo(&path, dry_run)?;
                             emit(&webview, firewall_snapshot(&state, false, Some(res.message)));
                         }
                         Message::FirewallScanRepo { path } => {
+                            if !is_watched_repo(&state.config.firewall.watched_repos, &path) {
+                                return Err("Refused: repository path is not registered in watched_repos.".into());
+                            }
                             let report = aegis_gitguard::scan_range(&path, "HEAD")?;
                             let msg = if report.is_clean() {
                                 format!(

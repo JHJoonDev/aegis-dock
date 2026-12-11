@@ -48,18 +48,23 @@ GENERIC_PARENT_NAMES = {
     "test", "tests", "agents", "agent", "apps", "app", "desktop", "documents",
     "downloads", "local", "public", "shared", "brain", "openbot",
     "program files", "program files (x86)", "programdata", "appdata",
+    "runneradmin", "actions-runner", "github-runner", "roaming", "antigravity",
 }
 
 
 def local_terms(extra: Path | None, root: Path = ROOT) -> set[str]:
     """Environment + optional ignored inventory; never put these values in output."""
     auto_terms = {os.environ.get("COMPUTERNAME", ""), os.environ.get("USERNAME", "")}
-    # Machine-specific parent directory names are checked, excluding generic OS/CI/workspace segments.
+    # Machine-specific parent directory names are checked, excluding generic OS/CI/workspace segments
+    # and the repository's own folder name (e.g. GitHub Actions checks out into <work>/<repo>/<repo>).
+    repo_self = root.name.casefold()
     auto_terms.update(p.name for p in root.parents if len(p.name) >= 3)
     terms = {
         v.casefold()
         for v in auto_terms
-        if len(v.strip()) >= 3 and v.casefold() not in GENERIC_PARENT_NAMES
+        if len(v.strip()) >= 3
+        and v.casefold() not in GENERIC_PARENT_NAMES
+        and v.casefold() != repo_self
     }
     if extra:
         terms.update(
@@ -247,6 +252,8 @@ def self_test() -> None:
     assert not ({"users", "runner", "agents", "scratch"} & ci_terms)
     custom_terms = local_terms(None, Path(*("CustomPrivateOwner", "MyWorkspace", "aegis-dock")))
     assert "customprivateowner" in custom_terms
+    gha_terms = local_terms(None, Path(*("a", "aegis-dock", "aegis-dock")))
+    assert "aegis-dock" not in gha_terms and "runneradmin" not in gha_terms
     print("privacy_scan self-test: PASS")
 
 
@@ -265,7 +272,7 @@ def main() -> int:
     findings = []
     paths = candidate_files()
     for path in paths:
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
             continue
         relative = path.relative_to(ROOT).as_posix()
         try:

@@ -135,7 +135,7 @@ unsafe fn placement(model: &Model, at: POINT, fallback: f32) -> (Layout, POINT) 
     let _ = GetMonitorInfoW(monitor, &mut info);
     let (mut dx, mut dy) = ((96.0 * fallback) as u32, (96.0 * fallback) as u32);
     let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-    let scale = dx as f32 / 96.0;
+    let scale = (dx as f32 / 96.0).max(0.5);
     let shadow = 16.0 * scale;
     let preview = Layout::preview(model, scale);
     let work = info.rcWork;

@@ -281,7 +281,7 @@ impl App {
             self.monitor = info.rcMonitor;
             let (mut x, mut y) = (96, 96);
             let _ = GetDpiForMonitor(*monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
-            self.scale = x as f32 / 96.0;
+            self.scale = (x as f32 / 96.0).max(0.5);
         }
         self.skin = crate::skin::Skin::load(
             self.config.appearance.skin.as_deref(),
@@ -643,15 +643,18 @@ impl App {
         }
         let exact = (!layout_config.items.is_empty() && self.config.appearance.hover_effect <= 3)
             .then(|| {
+                Rect::from_ltrb(
+                    layout_monitor.left as f32,
+                    layout_monitor.top as f32,
+                    layout_monitor.right as f32,
+                    layout_monitor.bottom as f32,
+                )
+            })
+            .flatten()
+            .map(|monitor_rect| {
                 crate::quantized::compute(crate::quantized::Params {
                     config: layout_config,
-                    monitor: Rect::from_ltrb(
-                        layout_monitor.left as f32,
-                        layout_monitor.top as f32,
-                        layout_monitor.right as f32,
-                        layout_monitor.bottom as f32,
-                    )
-                    .unwrap(),
+                    monitor: monitor_rect,
                     scale: self.scale,
                     cursor: self.pointer.map(|axis| {
                         axis + self.rest_start()
@@ -697,8 +700,12 @@ impl App {
                     self.origin.x
                 } as f32;
             if let Some((id, start)) = self.bounce {
-                if let Some(index) = self.config.items.iter().position(|item| item.id == id) {
-                    let rect = self.bounds[index];
+                if let Some((index, rect)) = layout_config
+                    .items
+                    .iter()
+                    .position(|item| item.id == id)
+                    .and_then(|index| self.bounds.get(index).copied().map(|rect| (index, rect)))
+                {
                     let bounce = if self.config.appearance.activation_effect == 2 {
                         (((time - start) as f32 * std::f32::consts::PI / 700.0)
                             .sin()
@@ -764,7 +771,8 @@ impl App {
             .or(rect);
         self.panel_bounds = rect;
         if let Some(rect) = rect {
-            let mut background = Pixmap::new(self.width as u32, self.height as u32).unwrap();
+            let mut background = Pixmap::new(self.width as u32, self.height as u32)
+                .ok_or_else(|| Error::from_hresult(E_OUTOFMEMORY))?;
             if let Some(skin) = &self.skin {
                 graphics::nine_slice(&mut background, &skin.background, rect, &skin.spec.slice);
             } else {
@@ -986,7 +994,7 @@ impl App {
                             (self.monitor.right - self.origin.x) as f32,
                             (self.monitor.bottom - self.origin.y) as f32,
                         )
-                        .unwrap(),
+                        .unwrap_or_else(|| Rect::from_xywh(0.0, 0.0, self.width.max(1) as f32, self.height.max(1) as f32).expect("positive fallback rect")),
                     },
                 );
             }

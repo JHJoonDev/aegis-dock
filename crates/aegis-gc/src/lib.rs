@@ -179,6 +179,9 @@ pub struct GcExecutionResult {
 /// Return `true` if `path` or any component matches the recursive hard denylist.
 pub fn is_hard_denied(path: &Path) -> bool {
     for comp in path.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return true;
+        }
         let Some(name) = comp.as_os_str().to_str() else {
             continue;
         };
@@ -193,6 +196,7 @@ pub fn is_hard_denied(path: &Path) -> bool {
             || lower.starts_with("keybindings.json")
             || lower.starts_with("orca-agent-view.json")
             || lower.starts_with("auth.json")
+            || lower.starts_with("credentials.json")
             || lower.starts_with("config.toml")
             || lower.starts_with("hooks.json")
             || lower.starts_with(".env")
@@ -204,9 +208,27 @@ pub fn is_hard_denied(path: &Path) -> bool {
             || lower.ends_with(".db-shm")
             || lower.ends_with(".pem")
             || lower.ends_with(".key")
+            || lower.ends_with(".p12")
+            || lower.ends_with(".pfx")
         {
             return true;
         }
+    }
+    false
+}
+
+/// Check `target` and every intermediate ancestor down to (and including) `stop_root`
+/// for symlinks or Windows NTFS junctions/reparse points (fail-closed).
+pub fn has_reparse_ancestor(stop_root: &Path, target: &Path) -> bool {
+    let mut current = Some(target);
+    while let Some(cur) = current {
+        if is_reparse_or_symlink(cur) {
+            return true;
+        }
+        if cur == stop_root {
+            break;
+        }
+        current = cur.parent();
     }
     false
 }
@@ -281,45 +303,71 @@ pub fn check_busy_state(opts: &GcOptions) -> BusyStatus {
 
     let now = SystemTime::now();
     let window = Duration::from_secs(opts.active_window_secs);
-    let activity_dirs = [
-        ("Claude session", opts.home_dir.join(".claude").join("projects")),
-        ("Claude env", opts.home_dir.join(".claude").join("session-env")),
+    let mut activity_dirs = vec![
+        ("Claude session".to_string(), opts.home_dir.join(".claude").join("projects")),
+        ("Claude env".to_string(), opts.home_dir.join(".claude").join("session-env")),
+        ("Codex sessions".to_string(), opts.home_dir.join(".codex").join("sessions")),
         (
-            "Antigravity brain",
+            "Antigravity ACP brain".to_string(),
             opts.home_dir
                 .join(".gemini")
                 .join("antigravity-acp")
                 .join("brain"),
         ),
         (
-            "OpenBot tmp",
+            "Antigravity CLI brain".to_string(),
+            opts.home_dir
+                .join(".gemini")
+                .join("antigravity-cli")
+                .join("brain"),
+        ),
+        (
+            "OpenBot tmp".to_string(),
             opts.home_dir.join("OpenBot").join("Shared").join("tmp"),
         ),
     ];
+    if let Ok(entries) = fs::read_dir(&opts.home_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else { continue; };
+            if name_str.to_ascii_lowercase().starts_with(".claude-") {
+                let base = entry.path();
+                activity_dirs.push((format!("{name_str} projects"), base.join("projects")));
+                activity_dirs.push((format!("{name_str} session-env"), base.join("session-env")));
+            }
+        }
+    }
     for (label, dir) in activity_dirs {
         if dir.is_dir() && !is_reparse_or_symlink(&dir) && has_recent_activity(&dir, now, window, 3)
         {
             sessions.push(ActiveSession {
                 source: "recent_activity".into(),
-                label: label.into(),
+                label,
             });
         }
     }
 
-    let lock_db = opts
-        .home_dir
-        .join("OpenBot")
-        .join("Shared")
-        .join("herdr_worker_locks.db");
-    if lock_db.is_file() {
-        if let Ok(meta) = fs::metadata(&lock_db) {
-            if let Ok(modified) = meta.modified() {
-                if now.duration_since(modified).unwrap_or(Duration::MAX) < window {
-                    sessions.push(ActiveSession {
-                        source: "lock_file".into(),
-                        label: "Active Herdr worker lease".into(),
-                    });
-                }
+    let shared_dir = opts.home_dir.join("OpenBot").join("Shared");
+    let lock_candidates = [
+        shared_dir.join("herdr_worker_locks.db"),
+        shared_dir.join("herdr_worker_locks.db-wal"),
+        shared_dir.join("herdr_worker_locks.db-shm"),
+    ];
+    for lock_file in lock_candidates {
+        if lock_file.is_file() {
+            let recent = match fs::metadata(&lock_file).and_then(|m| m.modified()) {
+                Ok(modified) => match now.duration_since(modified) {
+                    Ok(age) => age < window,
+                    Err(_) => true,
+                },
+                Err(_) => true,
+            };
+            if recent {
+                sessions.push(ActiveSession {
+                    source: "lock_file".into(),
+                    label: "Active Herdr worker lease".into(),
+                });
+                break;
             }
         }
     }
@@ -335,7 +383,7 @@ fn has_recent_activity(dir: &Path, now: SystemTime, window: Duration, max_depth:
         return false;
     }
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return true;
     };
     for entry in entries.flatten() {
         let p = entry.path();
@@ -344,7 +392,11 @@ fn has_recent_activity(dir: &Path, now: SystemTime, window: Duration, max_depth:
         }
         if let Ok(meta) = fs::symlink_metadata(&p) {
             if let Ok(modified) = meta.modified() {
-                if now.duration_since(modified).unwrap_or(Duration::MAX) < window {
+                let is_recent = match now.duration_since(modified) {
+                    Ok(age) => age < window,
+                    Err(_) => true,
+                };
+                if is_recent {
                     return true;
                 }
             }
@@ -459,7 +511,7 @@ pub fn plan_gc(opts: &GcOptions) -> GcPlan {
     ];
 
     for (cat, root) in stage1_roots {
-        if !root.is_dir() || is_reparse_or_symlink(&root) {
+        if !root.is_dir() || has_reparse_ancestor(&opts.home_dir, &root) {
             continue;
         }
         let Ok(entries) = fs::read_dir(&root) else {
@@ -501,7 +553,7 @@ pub fn plan_gc(opts: &GcOptions) -> GcPlan {
     // Stage 2: opt-in 30-day stale build artifacts in user-registered workspaces
     if opts.include_stage2 {
         for ws in &opts.workspace_roots {
-            if !ws.is_dir() || is_reparse_or_symlink(ws) {
+            if !ws.is_dir() || has_reparse_ancestor(&opts.home_dir, ws) {
                 continue;
             }
             for artifact in ["node_modules", ".venv", "target"] {
@@ -585,8 +637,19 @@ pub fn apply_gc(opts: &GcOptions) -> GcExecutionResult {
     let mut errors = 0usize;
 
     for cand in &plan.candidates {
-        // Re-verify safety invariants immediately before touching disk.
-        if has_nested_hard_denied(&cand.path) {
+        // Re-verify active session lock and reparse/hard-deny invariants before every deletion.
+        let current_busy = check_busy_state(opts);
+        if current_busy.is_busy {
+            return GcExecutionResult {
+                status: "skipped_busy".into(),
+                busy: current_busy,
+                reclaimed_items,
+                reclaimed_bytes,
+                errors,
+                used_recycle_bin: opts.use_recycle_bin,
+            };
+        }
+        if has_reparse_ancestor(&opts.home_dir, &cand.path) || has_nested_hard_denied(&cand.path) {
             continue;
         }
         let ok = if opts.use_recycle_bin {
@@ -837,5 +900,35 @@ mod tests {
         // Remove junction directory entry itself cleanly
         let _ = fs::remove_dir(&junc);
         let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn hard_denylist_blocks_parent_dir_and_extra_credentials() {
+        assert!(is_hard_denied(Path::new("cache/../secret")));
+        assert!(is_hard_denied(Path::new("cache/credentials.json")));
+        assert!(is_hard_denied(Path::new("cache/cert.p12")));
+        assert!(is_hard_denied(Path::new("cache/cert.pfx")));
+    }
+
+    #[test]
+    fn wal_lock_file_triggers_fail_closed_busy() {
+        let dir = std::env::temp_dir().join(format!("aegis-gc-wal-{}", std::process::id()));
+        let shared = dir.join("OpenBot").join("Shared");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("herdr_worker_locks.db-wal"), b"active").unwrap();
+        let opts = GcOptions {
+            home_dir: dir.clone(),
+            workspace_roots: Vec::new(),
+            min_age_minutes: 60,
+            stage2_min_age_days: 30,
+            active_window_secs: 300,
+            include_stage2: false,
+            check_running_processes: false,
+            use_recycle_bin: false,
+        };
+        let busy = check_busy_state(&opts);
+        assert!(busy.is_busy);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

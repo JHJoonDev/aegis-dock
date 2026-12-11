@@ -242,6 +242,12 @@ pub fn arm_repo(repo: &Path, aegis_exe: &Path, dry_run: bool) -> Result<ArmResul
     let hooks_dir = git_dir.join("hooks");
     let hook_path = hooks_dir.join("pre-push");
     let orig_path = hooks_dir.join("pre-push.sanitizer-original");
+    if status.state == HookState::UnmanagedHook && orig_path.exists() {
+        return Err(
+            "Refusing to overwrite existing unmanaged pre-push hook because pre-push.sanitizer-original already exists."
+                .into(),
+        );
+    }
     let preserve = status.state == HookState::UnmanagedHook && !orig_path.exists();
 
     if dry_run {
@@ -516,49 +522,84 @@ fn is_email_domain(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')
 }
 
+fn is_plausible_secret_value(inner: &str) -> bool {
+    if inner.len() < 16 {
+        return false;
+    }
+    let upper = inner.to_ascii_uppercase();
+    if inner.contains("${")
+        || upper.contains("YOUR_")
+        || upper.contains("EXAMPLE")
+        || upper.contains("PLACEHOLDER")
+        || upper.contains("DUMMY")
+        || upper.contains("REDACTED")
+        || upper.contains("CHANGEME")
+    {
+        return false;
+    }
+    let has_alpha = inner.bytes().any(|b| b.is_ascii_alphabetic());
+    let has_digit = inner.bytes().any(|b| b.is_ascii_digit());
+    has_alpha
+        && has_digit
+        && inner.bytes().all(|b| {
+            b.is_ascii_graphic()
+                && !matches!(
+                    b,
+                    b'"' | b'\'' | b'<' | b'>' | b'`' | b'(' | b')' | b'{' | b'}' | b'[' | b']' | b';' | b','
+                )
+        })
+}
+
 fn contains_secret_token(text: &str) -> bool {
     if text.contains(concat!("-----BE", "GIN "))
-        && text.contains(concat!("PRIVATE ", "KEY-----"))
+        && (text.contains(concat!("PRIVATE ", "KEY-----"))
+            || text.contains(concat!("PGP PRIVATE ", "KEY BLOCK-----")))
     {
         return true;
     }
     let prefixes: &[(&str, usize)] = &[
-        ("ghp_", 20),
-        ("gho_", 20),
-        ("ghu_", 20),
-        ("ghs_", 20),
-        ("ghr_", 20),
-        ("github_pat_", 20),
-        ("sk-proj-", 20),
-        ("sk-ant-", 20),
-        ("sk-", 24),
-        ("xoxb-", 15),
-        ("xoxp-", 15),
-        ("xoxa-", 15),
-        ("xoxr-", 15),
-        ("xoxs-", 15),
+        (concat!("gh", "p_"), 20),
+        (concat!("gh", "o_"), 20),
+        (concat!("gh", "u_"), 20),
+        (concat!("gh", "s_"), 20),
+        (concat!("gh", "r_"), 20),
+        (concat!("github_", "pat_"), 20),
+        (concat!("sk-", "proj-"), 20),
+        (concat!("sk-", "ant-"), 20),
+        (concat!("sk_", "live_"), 16),
+        (concat!("sk", "-"), 24),
+        (concat!("AI", "za"), 20),
+        (concat!("hf", "_"), 20),
+        (concat!("npm", "_"), 20),
+        (concat!("xox", "b-"), 15),
+        (concat!("xox", "p-"), 15),
+        (concat!("xox", "a-"), 15),
+        (concat!("xox", "r-"), 15),
+        (concat!("xox", "s-"), 15),
     ];
     for &(prefix, min_len) in prefixes {
         if has_token_prefix(text, prefix, min_len) {
             return true;
         }
     }
-    // AWS access key ID: AKIA + 16 uppercase alnum
+    // AWS access key ID: AKIA / ASIA + 16 uppercase alnum
     let bytes = text.as_bytes();
-    for (idx, _) in text.match_indices("AKIA") {
-        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
-        let after = &bytes[idx + 4..];
-        if before_ok
-            && after.len() >= 16
-            && after[..16]
-                .iter()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            && (after.len() == 16 || !after[16].is_ascii_alphanumeric())
-        {
-            return true;
+    for aws_prefix in [concat!("AK", "IA"), concat!("AS", "IA")] {
+        for (idx, _) in text.match_indices(aws_prefix) {
+            let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+            let after = &bytes[idx + 4..];
+            if before_ok
+                && after.len() >= 16
+                && after[..16]
+                    .iter()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                && (after.len() == 16 || !after[16].is_ascii_alphanumeric())
+            {
+                return true;
+            }
         }
     }
-    // Quoted secret key/value assignment
+    // Quoted or unquoted secret key/value assignment
     let lower = text.to_ascii_lowercase();
     for key in [
         "api_key",
@@ -573,20 +614,19 @@ fn contains_secret_token(text: &str) -> bool {
             let trimmed = tail.trim_start_matches(['"', '\'', ' ', '\t']);
             if let Some(after_sep) = trimmed.strip_prefix('=').or_else(|| trimmed.strip_prefix(':'))
             {
-                let val = after_sep.trim_start();
+                let val = after_sep.trim_start_matches([' ', '\t']);
                 if let Some(quote) = val.bytes().next().filter(|&b| b == b'"' || b == b'\'') {
                     if let Some(end) = val[1..].find(quote as char) {
-                        let inner = &val[1..1 + end];
-                        if inner.len() >= 16
-                            && !inner.contains("${")
-                            && !inner.contains("YOUR_")
-                            && !inner.contains("EXAMPLE")
-                            && inner
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'/' | b'=' | b'.' | b'-'))
-                        {
+                        if is_plausible_secret_value(&val[1..1 + end]) {
                             return true;
                         }
+                    }
+                } else {
+                    let end = val
+                        .find(|c: char| c.is_whitespace() || matches!(c, '#' | ';' | ',' | ')' | '}'))
+                        .unwrap_or(val.len());
+                    if is_plausible_secret_value(&val[..end]) {
+                        return true;
                     }
                 }
             }
@@ -616,8 +656,10 @@ fn has_token_prefix(text: &str, prefix: &str, min_tail: usize) -> bool {
 fn contains_forbidden_gemini_media_api(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let has_gemini_ref = lower.contains(concat!("generativelanguage.", "googleapis.com"))
+        || lower.contains(concat!("aiplatform.", "googleapis.com"))
         || lower.contains(concat!("google.", "genai"))
         || lower.contains(concat!("google-", "genai"))
+        || lower.contains(concat!("@google/", "genai"))
         || lower.contains(concat!("gemini_", "api_key"));
     if !has_gemini_ref {
         return false;
@@ -639,6 +681,62 @@ fn contains_forbidden_gemini_media_api(text: &str) -> bool {
     let is_modality_media = lower.contains("response_modalities")
         && (lower.contains("image") || lower.contains("video"));
     has_media_call || is_modality_media
+}
+
+const MAX_BLOB_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Decode UTF-8 or UTF-16 (LE/BE BOM or alternating-NUL) blobs so Windows UTF-16 files cannot bypass scanning.
+fn decode_blob_text(raw: &[u8]) -> String {
+    if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+        let units: Vec<u16> = raw[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+        let units: Vec<u16> = raw[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    let sample_len = raw.len().min(512) & !1;
+    if sample_len >= 8 {
+        let pairs = sample_len / 2;
+        let sample_chunks = raw[..sample_len].as_chunks::<2>().0;
+        let odd_nuls = sample_chunks
+            .iter()
+            .filter(|c| c[0] != 0 && c[1] == 0)
+            .count();
+        if odd_nuls * 4 >= pairs * 3 {
+            let units: Vec<u16> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            return String::from_utf16_lossy(&units);
+        }
+        let even_nuls = sample_chunks
+            .iter()
+            .filter(|c| c[0] == 0 && c[1] != 0)
+            .count();
+        if even_nuls * 4 >= pairs * 3 {
+            let units: Vec<u16> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_be_bytes(*c))
+                .collect();
+            return String::from_utf16_lossy(&units);
+        }
+    }
+    String::from_utf8_lossy(raw).into_owned()
 }
 
 fn is_valid_oid(s: &str) -> bool {
@@ -740,6 +838,7 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                     "-z",
                     "--diff-filter=ACMRT",
                     &commit,
+                    "--",
                 ],
             )?;
             let snapshot = list_tree(repo, &commit)?;
@@ -762,8 +861,19 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                 let mut blob_hits = if let Some(cached) = blob_cache.get(oid) {
                     cached.clone()
                 } else {
-                    let raw = run_git(repo, &["cat-file", "blob", oid])?;
-                    let computed = inspect_text_rules(&String::from_utf8_lossy(&raw), &policy);
+                    let size_out = run_git(repo, &["cat-file", "-s", oid])?;
+                    let blob_size: u64 = String::from_utf8_lossy(&size_out)
+                        .trim()
+                        .parse()
+                        .unwrap_or(u64::MAX);
+                    let computed = if blob_size > MAX_BLOB_SCAN_BYTES {
+                        let mut set = BTreeSet::new();
+                        set.insert("oversized-blob");
+                        set
+                    } else {
+                        let raw = run_git(repo, &["cat-file", "blob", oid])?;
+                        inspect_text_rules(&decode_blob_text(&raw), &policy)
+                    };
                     blob_cache.insert(oid.clone(), computed.clone());
                     computed
                 };
@@ -951,5 +1061,30 @@ mod tests {
         assert!(fs::read_to_string(&hook).unwrap().contains("custom-hook"));
 
         let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn detects_utf16_unquoted_and_js_gemini_media_bypasses() {
+        let policy = SanitizePolicy::default();
+        let secret_src = concat!("api_key=", "AbCdEfGh1234567890Xy");
+        let mut utf16 = vec![0xFFu8, 0xFEu8];
+        for u in secret_src.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        let decoded = decode_blob_text(&utf16);
+        assert!(inspect_text_rules(&decoded, &policy).contains("secret"));
+
+        let gkey = concat!("AI", "zaSyAbCdEfGhIjKlMnOpQrStUvWx1234");
+        assert!(inspect_text_rules(gkey, &policy).contains("secret"));
+        let sk_live = concat!("sk_", "live_", "AbCdEfGh1234567890");
+        assert!(inspect_text_rules(sk_live, &policy).contains("secret"));
+
+        let js_media = concat!(
+            "import { GoogleGenAI } from '@google/",
+            "genai'; ai.models.generate_",
+            "images({ model: 'ima",
+            "gen-3.0' });"
+        );
+        assert!(inspect_text_rules(js_media, &policy).contains("gemini-media-api"));
     }
 }
