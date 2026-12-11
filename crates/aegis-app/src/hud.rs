@@ -1,0 +1,286 @@
+//! Native Win32 LayeredWindow drawer for the AegisDock Monochrome Shield HUD (no WebView2).
+
+use crate::{
+    graphics::Surface,
+    hud_paint::{HudAction, HudLayout, HudSnapshot},
+};
+use aegis_core::config::DockConfig;
+use std::path::PathBuf;
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::*,
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+
+struct HudWindow {
+    hwnd: HWND,
+    config: DockConfig,
+    config_path: PathBuf,
+    snapshot: HudSnapshot,
+    layout: HudLayout,
+    origin: POINT,
+    surface: Surface,
+    hovered: Option<HudAction>,
+    closed: bool,
+}
+
+/// Show the interactive native Shield HUD drawer anchored near `at`.
+pub unsafe fn show(
+    owner: HWND,
+    at: POINT,
+    config: DockConfig,
+    config_path: PathBuf,
+    fallback_scale: f32,
+) -> Result<()> {
+    let previous = GetForegroundWindow();
+    let instance = GetModuleHandleW(None)?;
+    let class = w!("AegisDock.ShieldHud.v1");
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(wndproc),
+        hInstance: instance.into(),
+        lpszClassName: class,
+        hCursor: LoadCursorW(None, IDC_ARROW)?,
+        ..Default::default()
+    };
+    if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+        return Err(Error::from_win32());
+    }
+
+    let (layout, origin) = placement(at, fallback_scale);
+    let snapshot = HudSnapshot::collect(&config);
+    let mut hud = Box::new(HudWindow {
+        hwnd: HWND::default(),
+        config,
+        config_path,
+        snapshot,
+        layout,
+        origin,
+        surface: Surface::default(),
+        hovered: None,
+        closed: false,
+    });
+
+    let hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        class,
+        w!("AegisDock Firewall HUD"),
+        WS_POPUP,
+        origin.x,
+        origin.y,
+        hud.layout.width,
+        hud.layout.height,
+        owner,
+        None,
+        instance,
+        Some((&mut *hud as *mut HudWindow).cast()),
+    )?;
+    hud.hwnd = hwnd;
+    hud.redraw()?;
+    let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    let _ = SetForegroundWindow(hwnd);
+    let _ = SetFocus(hwnd);
+
+    let mut msg = MSG::default();
+    loop {
+        if hud.closed {
+            break;
+        }
+        let status = GetMessageW(&mut msg, None, 0, 0).0;
+        if status == -1 {
+            return Err(Error::from_win32());
+        }
+        if status == 0 {
+            PostQuitMessage(msg.wParam.0 as i32);
+            break;
+        }
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    if IsWindow(hwnd).as_bool() {
+        let _ = DestroyWindow(hwnd);
+    }
+    if !previous.is_invalid() && previous != owner && IsWindow(previous).as_bool() {
+        let _ = SetForegroundWindow(previous);
+    }
+    Ok(())
+}
+
+unsafe fn placement(at: POINT, fallback_scale: f32) -> (HudLayout, POINT) {
+    let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let _ = GetMonitorInfoW(monitor, &mut info);
+    let (mut dx, mut dy) = ((96.0 * fallback_scale) as u32, (96.0 * fallback_scale) as u32);
+    let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+    let scale = (dx as f32 / 96.0).max(1.0);
+    let layout = HudLayout::compute(scale);
+    let work = info.rcWork;
+    let x = (at.x - layout.width / 2).clamp(work.left, (work.right - layout.width).max(work.left));
+    let y = (at.y - layout.height).clamp(work.top, (work.bottom - layout.height).max(work.top));
+    (layout, POINT { x, y })
+}
+
+impl HudWindow {
+    unsafe fn redraw(&mut self) -> Result<()> {
+        let pix = crate::hud_paint::render(&self.snapshot, &self.layout, self.hovered)?;
+        self.surface.present(self.hwnd, &pix, self.origin)
+    }
+
+    unsafe fn finish(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        let _ = DestroyWindow(self.hwnd);
+    }
+
+    unsafe fn trigger(&mut self, action: HudAction) {
+        match action {
+            HudAction::Refresh => {
+                self.snapshot = HudSnapshot::collect(&self.config);
+                self.snapshot.status_line = "Refreshed · Local-Only · Zero Telemetry".into();
+            }
+            HudAction::OpenConsole | HudAction::InspectAudit => {
+                aegis_app::settings::open_for_config(&self.config_path);
+                self.finish();
+                return;
+            }
+            HudAction::ScanRepos => {
+                self.snapshot.repos = self
+                    .config
+                    .firewall
+                    .watched_repos
+                    .iter()
+                    .map(|p| aegis_gitguard::inspect_repo(p))
+                    .collect();
+                let armed = self.snapshot.repos.iter().filter(|r| r.protected).count();
+                self.snapshot.status_line =
+                    format!("Scanned {} repo(s) · {armed} armed", self.snapshot.repos.len());
+            }
+            HudAction::ArmMissingRepos => {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("aegis-dock.exe"));
+                let mut armed_now = 0usize;
+                for repo in &self.config.firewall.watched_repos {
+                    if let Ok(res) = aegis_gitguard::arm_repo(repo, &exe, false) {
+                        if res.changed {
+                            armed_now += 1;
+                        }
+                    }
+                }
+                self.snapshot.repos = self
+                    .config
+                    .firewall
+                    .watched_repos
+                    .iter()
+                    .map(|p| aegis_gitguard::inspect_repo(p))
+                    .collect();
+                self.snapshot.status_line = if armed_now > 0 {
+                    format!("Armed {armed_now} missing repo(s) cleanly")
+                } else {
+                    "All watched repos already armed (or none added)".into()
+                };
+            }
+            HudAction::GcDryRun => {
+                let opts = aegis_gc::GcOptions::default_for_current_user(
+                    self.config.firewall.watched_repos.clone(),
+                    self.config.firewall.gc_stage2_enabled,
+                    self.config.firewall.gc_min_age_minutes,
+                    self.config.firewall.gc_use_recycle_bin,
+                );
+                self.snapshot.gc = aegis_gc::plan_gc(&opts);
+                self.snapshot.status_line = format!(
+                    "Dry-Run: {} candidate(s) · {} reclaimable",
+                    self.snapshot.gc.candidates.len(),
+                    crate::hud_paint::format_bytes(self.snapshot.gc.total_bytes)
+                );
+            }
+            HudAction::GcCleanSafe => {
+                let opts = aegis_gc::GcOptions::default_for_current_user(
+                    self.config.firewall.watched_repos.clone(),
+                    false,
+                    self.config.firewall.gc_min_age_minutes,
+                    self.config.firewall.gc_use_recycle_bin,
+                );
+                let res = aegis_gc::apply_gc(&opts);
+                self.snapshot.gc = aegis_gc::plan_gc(&opts);
+                self.snapshot.status_line = if res.status == "skipped_busy" {
+                    "Blocked: Active AI coding session protected".into()
+                } else if res.reclaimed_items > 0 {
+                    format!(
+                        "Cleaned {} item(s) · {} moved to Recycle Bin",
+                        res.reclaimed_items,
+                        crate::hud_paint::format_bytes(res.reclaimed_bytes)
+                    )
+                } else {
+                    "No eligible Stage 1 cache items to clean".into()
+                };
+            }
+        }
+        let _ = self.redraw();
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let create = &*(lp.0 as *const CREATESTRUCTW);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut HudWindow;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let hud = &mut *ptr;
+    match msg {
+        WM_MOUSEMOVE => {
+            let pt = POINT {
+                x: lp.0 as i16 as i32,
+                y: (lp.0 >> 16) as i16 as i32,
+            };
+            let hit = hud.layout.hit(pt);
+            if hit != hud.hovered {
+                hud.hovered = hit;
+                let _ = hud.redraw();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let pt = POINT {
+                x: lp.0 as i16 as i32,
+                y: (lp.0 >> 16) as i16 as i32,
+            };
+            if let Some(action) = hud.layout.hit(pt) {
+                hud.trigger(action);
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            if wp.0 as u16 == VK_ESCAPE.0 {
+                hud.finish();
+            }
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if (wp.0 & 0xffff) == WA_INACTIVE as usize {
+                hud.finish();
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            hud.finish();
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            hud.closed = true;
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

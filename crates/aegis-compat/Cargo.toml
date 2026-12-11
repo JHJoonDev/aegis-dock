@@ -1,0 +1,13 @@
+[package]
+name = "aegis-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aegis-core = { path = "../aegis-core" }
+toml.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }

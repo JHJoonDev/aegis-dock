@@ -1,0 +1,6 @@
+{
+  "email_exempt_paths": [
+    "docs/licenses/rust-licenses.txt",
+    "assets/fonts/"
+  ]
+}

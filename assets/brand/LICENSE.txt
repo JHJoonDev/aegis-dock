@@ -1,0 +1,5 @@
+MIT License
+
+Copyright (c) 2026 AegisDock contributors
+
+Original brand vector artwork and generated icon frames for AegisDock.

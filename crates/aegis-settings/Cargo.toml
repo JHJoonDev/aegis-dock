@@ -1,0 +1,32 @@
+﻿[package]
+name = "aegis-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "aegis-dock-settings"
+path = "src/main.rs"
+
+[dependencies]
+aegis-core = { path = "../aegis-core" }
+aegis-compat = { path = "../aegis-compat" }
+aegis-fonts = { path = "../aegis-fonts" }
+aegis-themes = { path = "../aegis-themes" }
+aegis-audit = { path = "../aegis-audit" }
+aegis-gitguard = { path = "../aegis-gitguard" }
+aegis-gc = { path = "../aegis-gc" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wry = "0.57.2"
+tao = "0.37.2"
+winreg = "0.55"
+base64 = "0.22"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+webview2-com = "0.39.1"
+
+[build-dependencies]
+winresource = "0.1"
+

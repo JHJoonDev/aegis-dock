@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">AegisDock</title>
+  <desc id="desc">Minimal geometric monochrome shield enclosing a three-segment dock rail for AegisDock.</desc>
+  <defs>
+    <linearGradient id="obsidian-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171B22"/>
+      <stop offset="100%" stop-color="#0B0D10"/>
+    </linearGradient>
+  </defs>
+  <path d="M128 18 L216 50 V124 C216 181 177 219 128 238 C79 219 40 181 40 124 V50 Z"
+        fill="url(#obsidian-bg)" stroke="#F1F3F6" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M128 34 L200 60 V122 C200 170 168 202 128 219 C88 202 56 170 56 122 V60 Z"
+        fill="none" stroke="#8B94A3" stroke-opacity="0.35" stroke-width="3" stroke-linejoin="round"/>
+  <g id="dock-glyph" fill="#F1F3F6">
+    <rect x="78" y="96" width="26" height="32" rx="6"/>
+    <rect x="115" y="84" width="26" height="44" rx="6"/>
+    <rect x="152" y="96" width="26" height="32" rx="6"/>
+    <rect x="74" y="140" width="108" height="12" rx="6"/>
+    <circle cx="128" cy="172" r="7" fill="#22C55E"/>
+  </g>
+</svg>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>AegisDock · 설정</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <div class="brand-mark"><!--BRAND--></div>
+        <div>AegisDock<small id="brand-subtitle">AI 에이전트 방화벽 &amp; 독</small></div>
+      </div>
+      <nav id="navigation" aria-label="설정 페이지"></nav>
+      <div class="rail-foot">
+        <span class="online-dot"></span
+        ><span id="offline-label">오프라인 · 텔레메트리 없음</span
+        ><small>AegisDock 0.2</small>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header>
+        <div class="breadcrumbs">
+          AegisDock <span>›</span> <span id="breadcrumb">설정</span>
+        </div>
+        <div class="header-actions">
+          <label class="language-control" for="display-language">
+            <span>Language / 언어</span>
+            <select id="display-language" aria-label="Language / 언어">
+              <option id="system-language-option" value="auto">시스템 언어</option>
+              <option value="en">English</option>
+              <option value="ko">한국어</option>
+            </select>
+          </label>
+          <div id="save-state" role="status" aria-live="polite">
+            <span class="online-dot"></span>준비 중
+          </div>
+        </div>
+      </header>
+      <main>
+        <div class="page-heading">
+          <div>
+            <div id="eyebrow" class="eyebrow">OBSIDIAN SHIELD CONSOLE</div>
+            <h1 id="page-title">설정</h1>
+            <p id="page-description">설정을 불러오는 중입니다.</p>
+          </div>
+          <div class="page-symbol" id="page-symbol">◈</div>
+        </div>
+        <div id="content"></div>
+        <footer id="page-footer">
+          변경사항은 자동으로 저장되며 독에 바로 반영됩니다.
+        </footer>
+      </main>
+    </div>
+    <div id="toast" role="alert"></div>
+    <script>
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>

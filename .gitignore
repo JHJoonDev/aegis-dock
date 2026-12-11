@@ -1,0 +1,9 @@
+﻿/target
+/tools/rea/
+/analysis-work/
+*.pdb
+/dist/
+**/__pycache__/
+*.py[cod]
+.venv/
+*.log

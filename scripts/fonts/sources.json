@@ -1,0 +1,372 @@
+{
+  "families": [
+    {
+      "id": "pretendard",
+      "family": "Aegis Modern Sans",
+      "display_en": "Pretendard",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "5c41199ea0024a9e0b2cb31735265056e5472d76",
+      "license_url": "https://raw.githubusercontent.com/orioncactus/pretendard/5c41199ea0024a9e0b2cb31735265056e5472d76/LICENSE",
+      "license_sha256": "d31ddd9f2bed32fd7e302a205cf2380ba0de6529152d239ef99cfb6f261bfc04",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/orioncactus/pretendard/5c41199ea0024a9e0b2cb31735265056e5472d76/packages/pretendard/dist/public/variable/PretendardVariable.ttf",
+          "sha256": "3090ccde0442bb347aa7685d9ba8b17436a60682df6e8f92a9a670de14056e22",
+          "version": "Version 1.309;Glyphs 3.2 (3225)",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nanumgothic",
+      "family": "Aegis Hana Gothic",
+      "display_en": "Nanum Gothic",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothic/OFL.txt",
+      "license_sha256": "eeacf16032901d0ed0456876ec77b8f0fda6b3fecec7d972f8543eb602e6c30f",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothic/NanumGothic-Bold.ttf",
+          "sha256": "f96298f9fb18e364d2370f4c3ce948ac67a2b61af992d7234bc15c42b033c674",
+          "version": "Version 3.020;PS 1;hotconv 1.0.57;makeotf.lib2.0.21895",
+          "weights": [
+            700
+          ]
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothic/NanumGothic-Regular.ttf",
+          "sha256": "76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31",
+          "version": "Version 3.020;PS 1;hotconv 1.0.57;makeotf.lib2.0.21895",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nanumgothiccoding",
+      "family": "Aegis Hana Mono",
+      "display_en": "Nanum Gothic Coding",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothiccoding/OFL.txt",
+      "license_sha256": "eeacf16032901d0ed0456876ec77b8f0fda6b3fecec7d972f8543eb602e6c30f",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothiccoding/NanumGothicCoding-Bold.ttf",
+          "sha256": "77a6de97c176b76ef9a683b565a1e6f4ce40b499c72a2972c4b5bdf7c6b8e7a0",
+          "version": "Version 2.000;PS 1;hotconv 1.0.49;makeotf.lib2.0.14853",
+          "weights": [
+            700
+          ]
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nanumgothiccoding/NanumGothicCoding-Regular.ttf",
+          "sha256": "787effd7efed2abca88ade231faa8191f4e9fcf85b1805a13ee1dc3724b72089",
+          "version": "Version 2.000;PS 1;hotconv 1.0.49;makeotf.lib2.0.14853",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ibmplexsanskr",
+      "family": "Aegis Seoul Sans",
+      "display_en": "IBM Plex Sans KR",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/ibmplexsanskr/OFL.txt",
+      "license_sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/ibmplexsanskr/IBMPlexSansKR-Bold.ttf",
+          "sha256": "9d82a8be5330f6d7b53121262867b402baca672eb69b852928f06d185d357f7d",
+          "version": "Version 1.001",
+          "weights": [
+            700
+          ]
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/ibmplexsanskr/IBMPlexSansKR-Regular.ttf",
+          "sha256": "53750379270312368cf7641901f43a98dd892e3d9d5798cf25cdc245c85c71c0",
+          "version": "Version 1.001",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gothica1",
+      "family": "Aegis Precision Sans",
+      "display_en": "Gothic A1",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/gothica1/OFL.txt",
+      "license_sha256": "ed95c33f80ccca002e3a360b683c43368f9c5eb024e5b992abb51af3c10b59bc",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/gothica1/GothicA1-Bold.ttf",
+          "sha256": "2e883fa0ae548000996258b4101f2bb732a28b197264f49621a2cb16d6e9f126",
+          "version": "Version 2.50",
+          "weights": [
+            700
+          ]
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/gothica1/GothicA1-Regular.ttf",
+          "sha256": "211151bea98098c579610ab1114bb1bfe909057207db561f357b896d076c21ac",
+          "version": "Version 2.50",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gugi",
+      "family": "Aegis Gentle Sans",
+      "display_en": "Gugi",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/gugi/OFL.txt",
+      "license_sha256": "391ac3126dacc95b92a8f3408467879edb3245344bc411530a30d5aada52df92",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/gugi/Gugi-Regular.ttf",
+          "sha256": "c0b1f979979cfc309fb2438fa9464f96173353e0c4842cc7a5919658184ed9d3",
+          "version": "Version 3.00",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dohyeon",
+      "family": "Aegis Display Sans",
+      "display_en": "Do Hyeon",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/dohyeon/OFL.txt",
+      "license_sha256": "de5ff32211a4340b01477af39ee339d639438955e409f79b666d4b9207f3c92c",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/dohyeon/DoHyeon-Regular.ttf",
+          "sha256": "35644be7f28e0a68a447b1f7af351dcde5674b870f24f7b5f43e26d00b4ab653",
+          "version": "Version 1.001",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jua",
+      "family": "Aegis Round Sans",
+      "display_en": "Jua",
+      "korean": true,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jua/OFL.txt",
+      "license_sha256": "44a7c6e4c5572392ae122d3b1d8c6ba6fd640a7797e675384585d947f2773e3c",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jua/Jua-Regular.ttf",
+          "sha256": "769677aef240bfc3b9965f2b50748075bff885e6c6992fc591a3fb268279f898",
+          "version": "Version 1.001",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inter",
+      "family": "Aegis Clear Sans",
+      "display_en": "Inter",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/inter/OFL.txt",
+      "license_sha256": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+          "sha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+          "version": "Version 4.001;git-66647c0bb",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "roboto",
+      "family": "Aegis Neutral Sans",
+      "display_en": "Roboto",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/roboto/OFL.txt",
+      "license_sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf",
+          "sha256": "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134",
+          "version": "Version 3.015; 2026",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "montserrat",
+      "family": "Aegis Urban Sans",
+      "display_en": "Montserrat",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/montserrat/OFL.txt",
+      "license_sha256": "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/montserrat/Montserrat%5Bwght%5D.ttf",
+          "sha256": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+          "version": "Version 9.000",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "poppins",
+      "family": "Aegis Geometric Sans",
+      "display_en": "Poppins",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/poppins/OFL.txt",
+      "license_sha256": "6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/poppins/Poppins-Bold.ttf",
+          "sha256": "983676516167748b74de6f4771fb384c664fd913acb8b471122ecacf5da5ea6c",
+          "version": "4.004",
+          "weights": [
+            700
+          ]
+        },
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/poppins/Poppins-Regular.ttf",
+          "sha256": "7e65201e9b79159e2300267cc885e16c8dcef2424cdfa09a29bfb0980a94a7ba",
+          "version": "4.004",
+          "weights": [
+            400
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nunito",
+      "family": "Aegis Friendly Sans",
+      "display_en": "Nunito",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nunito/OFL.txt",
+      "license_sha256": "580df76c95a1ec5ab878ceb25bb3d85c6a076804e9c970c8c6972aea775fdf65",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/nunito/Nunito%5Bwght%5D.ttf",
+          "sha256": "bb55a5ca5c2042335b3991af27c4d0705d0ef41cac6164ac737fd8f2a1e85207",
+          "version": "Version 3.602",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "quicksand",
+      "family": "Aegis Soft Sans",
+      "display_en": "Quicksand",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/quicksand/OFL.txt",
+      "license_sha256": "14d28541780d90f6577bb7abcc6f005bf6969614294e75c82abb8758a696ad46",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/quicksand/Quicksand%5Bwght%5D.ttf",
+          "sha256": "39c9b64223561f56aaff6062a6f04063c4fc86809ad6768722c06614d977e1cc",
+          "version": "Version 3.006",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sourcesans3",
+      "family": "JHJ Work Sans",
+      "display_en": "Source Sans 3",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/sourcesans3/OFL.txt",
+      "license_sha256": "09746787287a289323b0ec3cff4d1a4a801331b82b7207c1e186f5d26619a392",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf",
+          "sha256": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9",
+          "version": "Version 3.052;hotconv 1.1.0;makeotfexe 2.6.0",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jetbrainsmono",
+      "family": "JHJ Code Mono",
+      "display_en": "JetBrains Mono",
+      "korean": false,
+      "license": "OFL-1.1",
+      "revision": "29b4ec6df2522a8aee279414b78a07910b065874",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jetbrainsmono/OFL.txt",
+      "license_sha256": "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/google/fonts/29b4ec6df2522a8aee279414b78a07910b065874/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf",
+          "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
+          "version": "Version 2.211",
+          "weights": [
+            400,
+            700
+          ]
+        }
+      ]
+    }
+  ]
+}

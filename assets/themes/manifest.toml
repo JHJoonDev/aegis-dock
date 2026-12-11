@@ -1,0 +1,61 @@
+schema_version = 1
+generator_version = 2
+license = "MIT"
+provenance = "original procedural artwork; no downloaded images"
+
+[[themes]]
+id = "graphite"
+background_png_sha256 = "83c37a3dbfef443491cef9873ed65b2ce48aa31e8dccfa93f38d8bc4e13cd6ec"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "fa4f61070300bc434722252d75a4824b767eee0d17f262738b8fcb579a7da9b9"
+
+[[themes]]
+id = "midnight"
+background_png_sha256 = "68add2a37a1bd2c1e1ed6e14859a6d03bfa051465da154497cec6ed46a818386"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "d82bddef676266c799f0f053f9f05121cc69abff74ccd4aebcc5eaf4885afdb6"
+
+[[themes]]
+id = "frost"
+background_png_sha256 = "4787b7febb139cecfc942131aae7b049e2b0a5b8ef303134b22094108c4cf2a8"
+separator_png_sha256 = "86cd5823acc2e3de1076f2c23a504edcf6d437d0988d9848b0e6920a10563ad5"
+theme_toml_sha256 = "5dbf8c7cfa0f971e99b356ff5bc72f474f5dca10b6eb2e8891787f50f94910a8"
+
+[[themes]]
+id = "mica"
+background_png_sha256 = "04fedc6cd16a94ed50fab574c004ab60570d76be6b0e791833602c459a2dd51f"
+separator_png_sha256 = "86cd5823acc2e3de1076f2c23a504edcf6d437d0988d9848b0e6920a10563ad5"
+theme_toml_sha256 = "1c478b22987345fc2014bea4bc05f4d88560d6059bf5cbbb6d48fe2c9f8d6c20"
+
+[[themes]]
+id = "liquid-glass"
+background_png_sha256 = "9327efa408aeef23c7ca10b72a566a71835708eecacecfe893c4d510bfcea9d8"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "c337a96637115e45ee99ce926425e8cf886e09af9876314c1b48fde183991fa7"
+
+[[themes]]
+id = "slate"
+background_png_sha256 = "f2d79b562c5dc7e2dd7c4b34bb84b03c08149b9481eeb57dd1bc3ebf1314ed08"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "b07b7df1d9b45b80022a5c64c51dd09b3b9c50a38f9754c0a7af1120ba8c13b0"
+
+[[themes]]
+id = "shelf"
+background_png_sha256 = "fe1d16be0e0d84532cc90845e68c62c9ca15a0dbae5a7bdd3e2da3faaf157140"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "0fdb8be8d2596f0ad9f813f8bcac7e743c36169e53d3c299791b2575c741bff4"
+
+[[themes]]
+id = "minimal"
+background_png_sha256 = "c990d3e1926971e3e496f27a833079d680a186669f523d01cdfe195dea87b5b7"
+separator_png_sha256 = "e69fb692efe5c261c18934ac785b7d1128d6e9599b6e3399283492e8f8d37638"
+theme_toml_sha256 = "1cd06ad0db8e766562adfd24d844250132c2207bce4ef73b7e2405e491c3e297"
+
+[[themes]]
+id = "obsidian"
+name_ko = "옵시디언 모노크롬"
+name_en = "Obsidian Monochrome"
+background = "obsidian/background.png"
+background_sha256 = "f5cb828e75e8e72ba9cd944dfd5ae70da2c336c264eb876296844264f466beed"
+separator = "obsidian/separator.png"
+separator_sha256 = "05384851640f919ea41849397c49df555aec48c3b9c30878aec9d628efc9c97f"

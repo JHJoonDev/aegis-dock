@@ -1,0 +1,29 @@
+id = "obsidian"
+name_ko = "옵시디언 모노크롬"
+name_en = "Obsidian Monochrome"
+asset_scale = 2.0
+padding = 8
+separator_ratio = 0.25
+slice_includes_outside = true
+
+[slice]
+left = 48
+top = 40
+right = 48
+bottom = 40
+
+[outside]
+left = 16
+top = 16
+right = 16
+bottom = 16
+
+[separator_slice]
+left = 0
+top = 24
+right = 0
+bottom = 24
+
+[images]
+background = "background.png"
+separator = "separator.png"

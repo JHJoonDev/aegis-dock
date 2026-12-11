@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "path": "scripts/privacy_scan.py",
+      "kind": "machine-label",
+      "pattern": "terms = ",
+      "reason": "Read environment variable names to detect the local machine, not a recorded machine identity."
+    },
+    {
+      "path": "crates/aegis-compat/tests/*",
+      "kind": "absolute-drive-path",
+      "pattern": "(?:가상|outside\\.png)",
+      "reason": "Deliberately synthetic Windows parser/path traversal fixtures."
+    },
+    {
+      "path": "crates/aegis-compat/tests/fixtures/settings.ini",
+      "kind": "registry-dump",
+      "pattern": "^(?:0-(?:Command|WorkingDirectory|FileName) = .*가상.*|0-Title = 가상 도구|8-Title = Shell item|8-Command = ::\\{11111111-2222-3333-4444-555555555555\\}|9-Command = \\[Settings\\]|10-Command = \\[RecycleBin\\]|11-Command = plugin)$",
+      "reason": "Handwritten synthetic INI fixture, not a registry export."
+    },
+    {
+      "path": "crates/aegis-compat/src/ini.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "folder name",
+      "reason": "Synthetic parser examples that require an absolute Windows path."
+    },
+    {
+      "path": "crates/aegis-core/src/config.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "Example",
+      "reason": "Synthetic serialization round-trip fixture."
+    },
+    {
+      "path": "crates/aegis-win/src/identity.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "(?i)(?:example|one|two|\\.\\.|\\\\\\\\\"|\\\\\\\\\\\\\")",
+      "reason": "Synthetic Windows path normalization edge cases."
+    },
+    {
+      "path": "crates/aegis-win/src/native/running.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "(?i)windows\\\\+host\\.exe",
+      "reason": "Synthetic process tracker fixture, not a recorded installed application."
+    },
+    {
+      "path": "crates/aegis-win/src/identity.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "(?i)^[a-z]:[\\\\/]+(?:app\\.exe)?$",
+      "reason": "Synthetic root-only and parent-segment normalization expected values."
+    },
+    {
+      "path": "crates/aegis-settings/src/lib.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "example\\.exe",
+      "reason": "Synthetic settings request fixture."
+    },
+    {
+      "path": "crates/aegis-compat/examples/import.rs",
+      "kind": "absolute-drive-path",
+      "pattern": "Program Files \\(x86\\)\\\\RocketDock",
+      "reason": "Generic documented product install fallback, no user or machine identity."
+    },
+    {
+      "path": "crates/aegis-settings/ui/*",
+      "kind": "local-private-term",
+      "pattern": "^\\s*(?:</?aside>|aside \\{|\\.workspace \\{|<div class=\"workspace\">)",
+      "reason": "Generic HTML aside tag and CSS workspace selector, not an imported launcher item."
+    },
+    {
+      "path": "docs/analysis/04-rendering.md",
+      "kind": "local-private-term",
+      "pattern": "alpha raster.*wallpaper",
+      "reason": "Generic discussion of wallpaper compositing; no actual wallpaper or item identity."
+    },
+    {
+      "path": "scripts/fidelity/*.py",
+      "kind": "local-private-term",
+      "pattern": "wallpaper.*(?:raster|checkerboard)",
+      "reason": "Generic diagnostic background explanation, not an imported launcher item."
+    },
+    {
+      "path": "scripts/privacy_scan.py",
+      "kind": "local-private-term",
+      "pattern": "(?:named-person|account-label).*re\\.compile",
+      "reason": "Generic author/name and AI account labels used by the privacy detector."
+    },
+    {
+      "path": "scripts/privacy_allowlist.json",
+      "kind": "local-private-term",
+      "pattern": "(?:HTML|CSS|wallpaper|workspace|aside)",
+      "reason": "Descriptions of generic markup and compositing exceptions in this allowlist."
+    },
+    {
+      "path": "docs/licenses/rust-licenses.txt",
+      "kind": "email",
+      "pattern": "@",
+      "reason": "Unmodified public upstream license notices, preserving required author attribution; not local account data."
+    },
+    {
+      "path": "scripts/themes/generate.py",
+      "kind": "local-private-term",
+      "pattern": "(?:def wallpaper\\(|image = wallpaper\\()",
+      "reason": "Generic generated background function, not a desktop capture or imported launcher item."
+    },
+    {
+      "path": "assets/fonts/*/OFL.txt",
+      "kind": "email",
+      "pattern": "@",
+      "reason": "Unmodified official font license copyright/contact attribution."
+    },
+    {
+      "path": "assets/fonts/*/*.ttf",
+      "kind": "email",
+      "pattern": "@",
+      "reason": "Official font name-table licensing/contact metadata; font SHA-256 is pinned in its manifest."
+    },
+    {
+      "path": "scripts/generate_brand.py",
+      "kind": "absolute-drive-path",
+      "pattern": "^[C]:/Windows/Fonts/segoeui\\.ttf$",
+      "reason": "Generic Windows system font fallback, not a user-specific install path."
+    },
+    {
+      "path": "scripts/fidelity/visuals.py",
+      "kind": "absolute-drive-path",
+      "pattern": "^[C]:/Windows/Fonts/segoeui\\.ttf$",
+      "reason": "Generic system font used for local diagnostic captions; no user identity."
+    },
+    {
+      "path": "scripts/themes/generate.py",
+      "kind": "absolute-drive-path",
+      "pattern": "^[C]:/Windows$",
+      "reason": "Public generic WINDIR fallback used only by the original theme generator."
+    }
+  ]
+}

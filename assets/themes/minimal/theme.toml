@@ -1,0 +1,27 @@
+schema_version = 1
+id = "minimal"
+name_ko = "미니멀"
+name_en = "Minimal"
+asset_scale = 2.0
+padding = 6
+separator_ratio = 0.5
+slice_includes_outside = true
+
+[images]
+background = "background.png"
+separator = "separator.png"
+[slice]
+left = 40
+top = 36
+right = 40
+bottom = 36
+[outside]
+left = 10
+top = 8
+right = 10
+bottom = 8
+[separator_slice]
+left = 0
+top = 12
+right = 0
+bottom = 12

@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aegis-core",
+    "crates/aegis-compat",
+    "crates/aegis-app",
+    "crates/aegis-settings",
+    "crates/aegis-win",
+    "crates/aegis-fonts",
+    "crates/aegis-themes",
+    "crates/aegis-audit",
+    "crates/aegis-gitguard",
+    "crates/aegis-gc",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+opt-level = "s"
+codegen-units = 1
