@@ -14,8 +14,11 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+
+const MAX_AUDIT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_DEVIN_JSON_DEPTH: usize = 64;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Diagnostic severity level ordered from highest risk to healthy.
@@ -195,6 +198,10 @@ pub fn is_forbidden_credential_path(path: &Path) -> bool {
             | ".credentials.json"
             | "oauth_creds.json"
             | "credentials.json"
+            | "id_rsa"
+            | "id_ed25519"
+            | "id_ecdsa"
+            | "id_dsa"
             | ".env"
             | "cookies"
             | "cookies.sqlite"
@@ -259,13 +266,23 @@ fn has_reparse_in_chain(path: &Path) -> bool {
 }
 
 fn read_text_safely(path: &Path) -> Option<String> {
-    if is_forbidden_credential_path(path) || !path.is_file() {
+    if is_forbidden_credential_path(path) || has_reparse_in_chain(path) || !path.is_file() {
         return None;
     }
-    if has_reparse_in_chain(path) {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > MAX_AUDIT_FILE_BYTES {
         return None;
     }
-    fs::read_to_string(path).ok()
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+    file.take(MAX_AUDIT_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if (buf.len() as u64) > MAX_AUDIT_FILE_BYTES {
+        return None;
+    }
+    let decoded = String::from_utf8_lossy(&buf);
+    Some(decoded.trim_start_matches('\u{feff}').to_owned())
 }
 
 fn load_json(path: &Path) -> Option<serde_json::Map<String, Value>> {
@@ -703,11 +720,11 @@ fn audit_cursor(home: &Path, appdata: Option<&Path>, out: &mut Vec<Finding>) -> 
                     let pinned = args
                         .iter()
                         .any(|arg| !arg.starts_with('-') && arg.contains('@') && !arg.starts_with('@'));
-                    let scoped_pinned = args.iter().any(|arg| {
-                        arg.starts_with('@') && arg[1..].contains('@')
-                    });
+                    let scoped_pinned = args
+                        .iter()
+                        .any(|arg| arg.strip_prefix('@').is_some_and(|rest| rest.contains('@')));
                     if !pinned && !scoped_pinned {
-                        unpinned_npx += 1;
+                        unpinned_npx = unpinned_npx.saturating_add(1);
                     }
                 }
             }
@@ -755,14 +772,19 @@ fn too_broad_workspace(raw: &str, home: &Path) -> Option<&'static str> {
     if lower == home_lower {
         return Some("entire home directory");
     }
-    if lower.len() >= 3 && lower.as_bytes()[1] == b':' && lower.as_bytes()[2] == b'\\' {
-        let rest = &lower[3..];
-        if rest == "users" {
-            return Some("all users root");
-        }
-        for sys in ["windows", "program files", "program files (x86)", "programdata"] {
-            if rest == sys || rest.starts_with(&format!("{sys}\\")) {
-                return Some("system directory");
+    if lower.len() >= 3
+        && lower.as_bytes()[0].is_ascii_alphabetic()
+        && lower.as_bytes()[1] == b':'
+        && lower.as_bytes()[2] == b'\\'
+    {
+        if let Some(rest) = lower.get(3..) {
+            if rest == "users" {
+                return Some("all users root");
+            }
+            for sys in ["windows", "program files", "program files (x86)", "programdata"] {
+                if rest == sys || rest.starts_with(&format!("{sys}\\")) {
+                    return Some("system directory");
+                }
             }
         }
     }
@@ -1197,10 +1219,14 @@ fn audit_opencode(
 fn scan_json_value_for_devin(
     val: &Value,
     home: &Path,
+    depth: usize,
     has_auto: &mut bool,
     has_secret: &mut bool,
     broad_reason: &mut Option<&'static str>,
 ) {
+    if depth >= MAX_DEVIN_JSON_DEPTH {
+        return;
+    }
     match val {
         Value::Object(map) => {
             for (k, v) in map {
@@ -1233,12 +1259,12 @@ fn scan_json_value_for_devin(
                         *broad_reason = too_broad_workspace(s, home);
                     }
                 }
-                scan_json_value_for_devin(v, home, has_auto, has_secret, broad_reason);
+                scan_json_value_for_devin(v, home, depth + 1, has_auto, has_secret, broad_reason);
             }
         }
         Value::Array(arr) => {
             for item in arr {
-                scan_json_value_for_devin(item, home, has_auto, has_secret, broad_reason);
+                scan_json_value_for_devin(item, home, depth + 1, has_auto, has_secret, broad_reason);
             }
         }
         _ => {}
@@ -1259,6 +1285,7 @@ fn scan_text_for_devin_risks(
         scan_json_value_for_devin(
             &json_val,
             home,
+            0,
             &mut has_auto,
             &mut has_secret,
             &mut broad_reason,
@@ -1849,12 +1876,31 @@ fn audit_aider_continue(home: &Path, out: &mut Vec<Finding>) -> bool {
 
 fn extract_guard_script(cmd: &str) -> Option<String> {
     let idx = cmd.to_ascii_lowercase().find("agy-guard.py")?;
-    let end = idx + "agy-guard.py".len();
-    let prefix = &cmd[..end];
+    let end = idx.saturating_add("agy-guard.py".len());
+    let prefix = cmd.get(..end)?;
     if let Some(q) = prefix.rfind('"') {
-        return Some(prefix[q + 1..].to_owned());
+        return prefix.get(q + 1..).map(ToOwned::to_owned);
     }
     prefix.split_whitespace().last().map(ToOwned::to_owned)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn max_day_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }
 
 /// Minimal ISO-8601 (`YYYY-MM-DDTHH:MM:SS`) UTC/offset-tolerant parser to Unix seconds.
@@ -1869,14 +1915,23 @@ fn parse_iso_unix_secs(input: &str) -> Option<u64> {
     let hour: u64 = input.get(11..13)?.parse().ok()?;
     let min: u64 = input.get(14..16)?.parse().ok()?;
     let sec: u64 = input.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+    if !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day == 0
+        || day > max_day_in_month(year, month)
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
         return None;
     }
     let days = days_from_civil(year, month, day);
     if days < 0 {
         return None;
     }
-    Some((days as u64) * 86_400 + hour * 3600 + min * 60 + sec)
+    (days as u64)
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -1959,6 +2014,10 @@ pub fn apply_hardening(
     let target = &preview.target_path;
     if is_forbidden_credential_path(target) || has_reparse_in_chain(target) {
         return Err("Refusing to modify a credential file or reparse-point target.".into());
+    }
+    let meta = fs::metadata(target).map_err(|e| format!("stat settings: {e}"))?;
+    if meta.len() > MAX_AUDIT_FILE_BYTES {
+        return Err("Refusing to modify oversized settings file.".into());
     }
     let raw = fs::read(target).map_err(|e| format!("read settings: {e}"))?;
     let mut doc: serde_json::Map<String, Value> =
@@ -2433,6 +2492,104 @@ mod tests {
         let agy = report.agents.iter().find(|a| a.id() == "antigravity").unwrap();
         assert!(agy.installed());
         assert_eq!(agy.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    // --- Round 2 (B-6): 10-Agent Malformed Config & Type-Mismatch Fuzzing ---
+
+    #[test]
+    fn fuzz_all_ten_agents_with_type_mismatches_broken_files_bom_non_utf8_and_oversized() {
+        let payloads: &[&[u8]] = &[
+            // 0. Empty file
+            b"",
+            // 1. Type mismatches: numbers/booleans/nulls/objects where arrays/objects expected
+            br#"{"permissions":123,"hooks":true,"trustedWorkspaces":42,"allowNonWorkspaceAccess":"yes","mcpServers":[1,2,3],"autoApprove":false,"alwaysAllowExecute":"true","allowedCommands":{"a":1},"windsurf.cascade.autoExecution":999,"windsurf.cascade.denyList":true,"cursor.chat.yoloMode":"maybe","cursor.chat.yoloAllowlist":null,"programs":[]}"#,
+            // 2. JSON array at root instead of object
+            b"[1, true, null, {\"a\":\"b\"}]",
+            // 3. Broken JSON / truncated UTF-8
+            b"\xEF\xBB\xBF{\"permissions\":{\"defaultMode\":\"bypassPermissions\",\"deny\":[",
+            // 4. Broken TOML + non-UTF8 bytes
+            b"\xEF\xBB\xBFsandbox_mode = [123\xFF\xFE\n[profiles\n",
+            // 5. Valid TOML with wrong types (numbers/arrays instead of strings/tables)
+            b"sandbox_mode = 42\napproval_policy = [true, false]\nprofiles = \"not-a-table\"\n",
+            // 6. Multibyte Korean/emoji + BOM valid JSON
+            "\u{feff}{\"trustedWorkspaces\":[\"한글:경로\\\\테스트\",\"🚀:\\\\foo\"],\"permissions\":{\"allow\":[\"command(한글*)\"]}}".as_bytes(),
+            // 7. Random non-UTF8 binary garbage
+            &[0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF, 0xFE, 0xF0, 0x9F],
+        ];
+
+        for (case_idx, payload) in payloads.iter().enumerate() {
+            let root = temp_root();
+            let home = root.join("home");
+            let appdata = root.join("appdata");
+            let ws = root.join("ws");
+
+            // Populate config files for ALL 10 agents
+            let targets = [
+                home.join(".claude").join("settings.json"),
+                home.join(".codex").join("config.toml"),
+                appdata.join("Cursor").join("User").join("settings.json"),
+                home.join(".cursor").join("mcp.json"),
+                home.join(".gemini").join("antigravity-cli").join("settings.json"),
+                home.join(".gemini").join("config").join("hooks.json"),
+                home.join(".config").join("herdr-app").join("programs.json"),
+                home.join(".config").join("herdr-app").join("data").join("agy-guard.log"),
+                home.join(".config").join("opencode").join("opencode.json"),
+                home.join(".devin").join("config.json"),
+                home.join(".devin").join("config.yaml"),
+                appdata.join("Code").join("User").join("settings.json"),
+                appdata.join("Windsurf").join("User").join("settings.json"),
+                home.join(".codeium").join("windsurf").join("mcp_config.json"),
+                appdata
+                    .join("Code")
+                    .join("User")
+                    .join("globalStorage")
+                    .join("saoudrizwan.claude-dev")
+                    .join("settings")
+                    .join("cline.json"),
+                appdata
+                    .join("Code")
+                    .join("User")
+                    .join("globalStorage")
+                    .join("rooveterinaryinc.roo-cline")
+                    .join("settings")
+                    .join("roo.json"),
+                home.join(".aider.conf.yml"),
+                home.join(".continue").join("config.json"),
+            ];
+            for path in &targets {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, payload).unwrap();
+            }
+
+            let report = audit_with_roots(&home, Some(&appdata), Some(&ws));
+            assert_eq!(
+                report.agents.len(),
+                10,
+                "case {case_idx}: audit must always return all 10 agents without panic"
+            );
+            let _ = fs::remove_dir_all(root);
+        }
+
+        // Oversized (> 4 MiB) config file must be safely skipped without OOM
+        let root = temp_root();
+        let claude_dir = root.join(".claude");
+        fs::create_dir_all(&claude_dir).unwrap();
+        let huge = claude_dir.join("settings.json");
+        let f = fs::File::create(&huge).unwrap();
+        f.set_len(MAX_AUDIT_FILE_BYTES + 1024).unwrap();
+        drop(f);
+        assert!(read_text_safely(&huge).is_none());
+        let report = audit_home(&root);
+        assert_eq!(report.agents.len(), 10);
+
+        // UTF-8 slicing edge cases in helper functions
+        assert!(extract_guard_script("python \"한글폴더/agy-guard.py\" --flag").is_some());
+        assert!(extract_guard_script("🚀🔥").is_none());
+        let _ = too_broad_workspace("한글:\\users", &root);
+        let _ = too_broad_workspace("🚀", &root);
+        assert!(parse_iso_unix_secs("2025-02-29T00:00:00Z").is_none());
+        assert!(parse_iso_unix_secs("2024-02-29T00:00:00Z").is_some());
         let _ = fs::remove_dir_all(root);
     }
 }

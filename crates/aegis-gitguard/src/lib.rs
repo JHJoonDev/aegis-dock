@@ -8,8 +8,49 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const MAX_CONFIG_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_HOOK_FILE_BYTES: u64 = 1024 * 1024;
+
+fn safe_prefix_chars(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+fn safe_prefix_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    &s[..end]
+}
+
+fn read_text_bounded(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    if meta.len() > max_bytes {
+        return Err(format!("file exceeds {max_bytes}-byte safety cap"));
+    }
+    let file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read: {e}"))?;
+    if (buf.len() as u64) > max_bytes {
+        return Err(format!("file exceeds {max_bytes}-byte safety cap"));
+    }
+    Ok(String::from_utf8_lossy(&buf)
+        .trim_start_matches('\u{feff}')
+        .to_owned())
+}
 
 const AEGIS_HOOK_MARKER: &str = "# aegis-gitguard managed wrapper";
 const LEGACY_SANITIZER_MARKER: &str = "# git-sanitizer managed wrapper";
@@ -168,7 +209,7 @@ pub fn record_last_block(path: &Path, event: &LastBlockEvent) -> Result<(), Stri
 
 /// Read the most recently recorded [`LastBlockEvent`], returning `None` if absent or malformed.
 pub fn read_last_block(path: &Path) -> Option<LastBlockEvent> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = read_text_bounded(path, MAX_HOOK_FILE_BYTES).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -179,9 +220,9 @@ impl SanitizePolicy {
         if !path.is_file() {
             return Ok(Self::default());
         }
-        let text = fs::read_to_string(&path).map_err(|e| format!("read .sanitize.json: {e}"))?;
-        let trimmed = text.trim_start_matches('\u{feff}');
-        serde_json::from_str(trimmed).map_err(|e| format!("parse .sanitize.json: {e}"))
+        let text = read_text_bounded(&path, MAX_CONFIG_FILE_BYTES)
+            .map_err(|e| format!("read .sanitize.json: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("parse .sanitize.json: {e}"))
     }
 }
 
@@ -252,7 +293,7 @@ pub fn inspect_repo(repo: &Path) -> RepoGuardStatus {
         };
     }
 
-    let content = fs::read_to_string(&hook).unwrap_or_default();
+    let content = read_text_bounded(&hook, MAX_HOOK_FILE_BYTES).unwrap_or_default();
     if content.contains(AEGIS_HOOK_MARKER) {
         RepoGuardStatus {
             path: repo.to_path_buf(),
@@ -430,7 +471,7 @@ pub fn disarm_repo(repo: &Path, dry_run: bool) -> Result<ArmResult, String> {
 /// Inspect a repository path for blocked file types (`.env*`, credentials, model binaries).
 pub fn inspect_path_rules(path: &str, policy: &SanitizePolicy) -> BTreeSet<&'static str> {
     let mut hits = inspect_text_rules(path, policy);
-    let lower = path.to_ascii_lowercase();
+    let lower = path.trim().replace('\\', "/").to_ascii_lowercase();
     for segment in lower.split('/') {
         if (segment == ".env" || segment.starts_with(".env."))
             && !matches!(segment, ".env.example" | ".env.sample" | ".env.template")
@@ -439,7 +480,7 @@ pub fn inspect_path_rules(path: &str, policy: &SanitizePolicy) -> BTreeSet<&'sta
         }
         if matches!(
             segment,
-            "auth.json" | ".credentials.json" | "oauth_creds.json"
+            "auth.json" | ".credentials.json" | "oauth_creds.json" | "id_rsa" | "id_ed25519"
         ) {
             hits.insert("credential-file");
         }
@@ -518,7 +559,7 @@ fn contains_local_profile_path(text: &str) -> bool {
             && lb[i + 1] == b':'
             && (lb[i + 2] == b'\\' || lb[i + 2] == b'/')
             && (i == 0 || !lb[i - 1].is_ascii_alphanumeric())
-            && lower[i + 3..].starts_with("users")
+            && lb[i + 3..].starts_with(b"users")
         {
             let after_users = i + 8;
             if after_users + 1 < lb.len()
@@ -533,7 +574,7 @@ fn contains_local_profile_path(text: &str) -> bool {
             && lb[i] == b'/'
             && lb[i + 1].is_ascii_alphabetic()
             && lb[i + 2] == b'/'
-            && lower[i + 3..].starts_with("users/")
+            && lb[i + 3..].starts_with(b"users/")
             && i + 9 < lb.len()
             && is_path_segment_char(bytes[i + 9])
         {
@@ -564,8 +605,12 @@ fn contains_personal_email(text: &str) -> bool {
         if start == idx || end <= idx + 3 {
             continue;
         }
-        let local = text[start..idx].to_ascii_lowercase();
-        let domain = text[idx + 1..end].trim_end_matches('.').to_ascii_lowercase();
+        let (Some(local_raw), Some(domain_raw)) = (text.get(start..idx), text.get(idx + 1..end))
+        else {
+            continue;
+        };
+        let local = local_raw.to_ascii_lowercase();
+        let domain = domain_raw.trim_end_matches('.').to_ascii_lowercase();
         let Some((_, tld)) = domain.rsplit_once('.') else {
             continue;
         };
@@ -660,7 +705,9 @@ fn contains_secret_token(text: &str) -> bool {
     for aws_prefix in [concat!("AK", "IA"), concat!("AS", "IA")] {
         for (idx, _) in text.match_indices(aws_prefix) {
             let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
-            let after = &bytes[idx + 4..];
+            let Some(after) = bytes.get(idx + 4..) else {
+                continue;
+            };
             if before_ok
                 && after.len() >= 16
                 && after[..16]
@@ -672,7 +719,7 @@ fn contains_secret_token(text: &str) -> bool {
             }
         }
     }
-    // Quoted or unquoted secret key/value assignment
+    // Quoted or unquoted secret key/value assignment (bounded 256-byte value scan for O(n) worst-case)
     let lower = text.to_ascii_lowercase();
     for key in [
         "api_key",
@@ -683,23 +730,31 @@ fn contains_secret_token(text: &str) -> bool {
         "secret_key",
     ] {
         for (idx, _) in lower.match_indices(key) {
-            let tail = &text[idx + key.len()..];
+            let Some(tail) = text.get(idx + key.len()..) else {
+                continue;
+            };
             let trimmed = tail.trim_start_matches(['"', '\'', ' ', '\t']);
             if let Some(after_sep) = trimmed.strip_prefix('=').or_else(|| trimmed.strip_prefix(':'))
             {
-                let val = after_sep.trim_start_matches([' ', '\t']);
+                let val = safe_prefix_bytes(after_sep.trim_start_matches([' ', '\t']), 256);
                 if let Some(quote) = val.bytes().next().filter(|&b| b == b'"' || b == b'\'') {
-                    if let Some(end) = val[1..].find(quote as char) {
-                        if is_plausible_secret_value(&val[1..1 + end]) {
-                            return true;
+                    if let Some(rest) = val.get(1..) {
+                        if let Some(end) = rest.find(quote as char) {
+                            if let Some(inner) = rest.get(..end) {
+                                if is_plausible_secret_value(inner) {
+                                    return true;
+                                }
+                            }
                         }
                     }
                 } else {
                     let end = val
                         .find(|c: char| c.is_whitespace() || matches!(c, '#' | ';' | ',' | ')' | '}'))
                         .unwrap_or(val.len());
-                    if is_plausible_secret_value(&val[..end]) {
-                        return true;
+                    if let Some(inner) = val.get(..end) {
+                        if is_plausible_secret_value(inner) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -727,32 +782,53 @@ fn has_token_prefix(text: &str, prefix: &str, min_tail: usize) -> bool {
 /// Detect Gemini image/video REST or SDK API generation misuse (`GEMINI_MEDIA_API_FORBIDDEN`),
 /// while permitting audio-only TTS usage.
 fn contains_forbidden_gemini_media_api(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let has_gemini_ref = lower.contains(concat!("generativelanguage.", "googleapis.com"))
-        || lower.contains(concat!("aiplatform.", "googleapis.com"))
-        || lower.contains(concat!("google.", "genai"))
-        || lower.contains(concat!("google-", "genai"))
-        || lower.contains(concat!("@google/", "genai"))
-        || lower.contains(concat!("gemini_", "api_key"));
+    let lower = text
+        .to_ascii_lowercase()
+        .replace("\\/", "/")
+        .replace("%2f", "/")
+        .replace("%20", " ");
+    let compact: String = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    let has_gemini_ref = compact.contains(concat!("generativelanguage.", "googleapis.com"))
+        || compact.contains(concat!("aiplatform.", "googleapis.com"))
+        || compact.contains(concat!("google.", "genai"))
+        || compact.contains(concat!("google-", "genai"))
+        || compact.contains(concat!("@google/", "genai"))
+        || compact.contains(concat!("google-", "generativeai"))
+        || compact.contains(concat!("google.", "generativeai"))
+        || compact.contains(concat!("from google import ", "genai"))
+        || compact.contains(concat!("gemini_", "api_key"))
+        || compact.contains(concat!("google_", "api_key"))
+        || compact.contains(concat!("gemini_tts_only_", "api_key"));
     if !has_gemini_ref {
         return false;
     }
     let media_signals = [
         concat!("generate_", "images"),
+        concat!("generate", "images"),
         concat!("generate_", "videos"),
+        concat!("generate", "videos"),
         concat!("ima", "gen-"),
         concat!("ve", "o-"),
+        concat!("nano-", "banana"),
+        concat!("nano_", "banana"),
+        concat!("nano", "banana"),
         concat!("predict", "longrunning"),
         "\"image\"",
         "'image'",
         "\"video\"",
         "'video'",
+        concat!("modality.", "image"),
+        concat!("modality.", "video"),
+        concat!("image/", "png"),
+        concat!("image/", "jpeg"),
+        concat!("image/", "jpg"),
+        concat!("image/", "webp"),
         concat!("image_", "generation"),
         concat!("video_", "generation"),
     ];
-    let has_media_call = media_signals.iter().any(|sig| lower.contains(sig));
-    let is_modality_media = lower.contains("response_modalities")
-        && (lower.contains("image") || lower.contains("video"));
+    let has_media_call = media_signals.iter().any(|sig| compact.contains(sig));
+    let is_modality_media = compact.contains("response_modalities")
+        && (compact.contains("image") || compact.contains("video"));
     has_media_call || is_modality_media
 }
 
@@ -876,7 +952,7 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
             let hits = inspect_path_rules(path, &policy);
             if !hits.is_empty() {
                 finding_set.insert(RedactedFinding {
-                    commit: head[..12.min(head.len())].to_owned(),
+                    commit: safe_prefix_chars(head, 12),
                     location: "tip-path".into(),
                     categories: hits.into_iter().collect::<Vec<_>>().join(","),
                 });
@@ -886,7 +962,7 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
             if !checked.insert(commit.clone()) {
                 continue;
             }
-            let short = commit[..12.min(commit.len())].to_owned();
+            let short = safe_prefix_chars(&commit, 12);
             let meta_out = run_git(
                 repo,
                 &["show", "-s", "--format=%B%n%an <%ae>%n%cn <%ce>", &commit],
@@ -1390,5 +1466,186 @@ mod tests {
             p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()),
             Some("AegisDock")
         );
+    }
+
+    // --- Round 2 (B-6): Deterministic PRNG Fuzzing, ReDoS, Bypass & OID Hardening Tests ---
+
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+    }
+
+    #[test]
+    fn fuzz_1024_seeds_korean_paths_binary_headers_utf8_boundaries_and_100kb_minified_js() {
+        let policy = SanitizePolicy::default();
+        let mut rng = SplitMix64::new(0xAE61_5B06_0003);
+        let started = std::time::Instant::now();
+
+        let paths = [
+            "한글 폴더/공백 파일 이름.rs",
+            "docs/이모지_🚀_가이드.md",
+            "nested\\win\\경로\\test.txt",
+            "a/b/c/😀😁😂🤣.json",
+        ];
+
+        // 100KB minified single-line JS bundle with adversarial unclosed quotes & repeated keys
+        let mut bundle_100kb = String::with_capacity(102 * 1024);
+        while bundle_100kb.len() < 100 * 1024 {
+            bundle_100kb.push_str("var api_key=\"unclosed;function f(a,b){return a+b;}//한글🚀;");
+        }
+        let hits = inspect_text_rules(&bundle_100kb, &policy);
+        assert!(!hits.contains("secret"));
+
+        for seed in 0..1024usize {
+            match seed % 5 {
+                0 => {
+                    let p = paths[seed % paths.len()];
+                    let _ = inspect_path_rules(p, &policy);
+                }
+                1 => {
+                    // Binary headers (PNG/ELF/ZIP/UTF-16/random bytes) through decode_blob_text
+                    let mut raw = match seed % 3 {
+                        0 => b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec(),
+                        1 => b"\xFF\xFE\x41\x00\x42\x00\xFF".to_vec(), // odd-length UTF-16LE
+                        _ => b"\xFE\xFF\x00\x41\x00".to_vec(),          // odd-length UTF-16BE
+                    };
+                    for _ in 0..64 {
+                        raw.push((rng.next_u64() & 0xFF) as u8);
+                    }
+                    let decoded = decode_blob_text(&raw);
+                    let _ = inspect_text_rules(&decoded, &policy);
+                }
+                2 => {
+                    // Multibyte UTF-8 near slicing/prefix boundaries
+                    let utf8_str = format!("한글테스트🚀✨{}@{}.invalid", seed, "예시");
+                    let _ = safe_prefix_chars(&utf8_str, 12);
+                    let _ = safe_prefix_bytes(&utf8_str, 12);
+                    let _ = inspect_text_rules(&utf8_str, &policy);
+                }
+                3 => {
+                    // Adversarial repeated '@' and backslash runs
+                    let mut s = String::with_capacity(256);
+                    for _ in 0..64 {
+                        s.push_str(if seed % 2 == 0 { "a@b." } else { "\\\\\\\\" });
+                    }
+                    let _ = inspect_text_rules(&s, &policy);
+                }
+                _ => {
+                    // Random ASCII + UTF-8 fuzz chunk
+                    let len = 32 + (rng.next_u64() as usize % 256);
+                    let mut raw = Vec::with_capacity(len);
+                    for _ in 0..len {
+                        raw.push((rng.next_u64() & 0xFF) as u8);
+                    }
+                    let text = String::from_utf8_lossy(&raw);
+                    let _ = inspect_text_rules(&text, &policy);
+                }
+            }
+        }
+
+        // Linear-time verification: 1,024 fuzz cases + 100KB bundle must finish well within 5s
+        assert!(
+            started.elapsed().as_secs() < 5,
+            "fuzz + 100KB bundle took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn blocks_model_weight_case_variants_and_gemini_media_bypass_variants() {
+        let policy = SanitizePolicy::default();
+        for variant in [
+            "weights/Model.GGUF",
+            "weights/Model.SafeTensors",
+            "weights/Model.ONNX",
+            "weights/Model.PT",
+            "weights/Model.PTH",
+            "weights/Model.TFLite",
+            "weights/Model.TASK",
+            "nested\\sub\\model.GGUF",
+        ] {
+            assert!(
+                inspect_path_rules(variant, &policy).contains("model-binary"),
+                "{variant} must be blocked"
+            );
+        }
+
+        // Bypass variants for paid Gemini image/video API (assembled via concat!/format! for lint safety)
+        let bypass_cases = [
+            // Mixed case + escaped slashes + camelCase method
+            format!(
+                "https:\\/\\/{}.{}\\/v1beta\\/models:{}()",
+                "GenerativeLanguage",
+                "GoogleApis.com",
+                concat!("generate", "Images")
+            ),
+            // URL-encoded slash + env API key + video model
+            format!(
+                "export {}=x && curl https://example.test%2F{}2.0",
+                concat!("GEMINI_", "API_KEY"),
+                concat!("ve", "o-")
+            ),
+            // Extra whitespace in Python SDK import + image modality enum
+            format!(
+                "from   google   import   {} ; cfg = {}",
+                "genai",
+                concat!("Modality.", "IMAGE")
+            ),
+            // Alternate env API key + image MIME type
+            format!(
+                "{} + mimeType='{}'",
+                concat!("GOOGLE_", "API_KEY"),
+                concat!("image/", "png")
+            ),
+        ];
+        for (i, payload) in bypass_cases.iter().enumerate() {
+            assert!(
+                inspect_text_rules(payload, &policy).contains("gemini-media-api"),
+                "bypass case {i} must be blocked"
+            );
+        }
+    }
+
+    #[test]
+    fn pre_push_hook_rejects_malformed_empty_and_non_ascii_oids_safely() {
+        let repo = temp_repo();
+        let _tip = git_commit(&repo, "clean.txt", "ok\n", "init");
+
+        let bad_inputs = [
+            "refs/heads/main 1234 refs/heads/main 0000000000000000000000000000000000000000\n",
+            "refs/heads/main 한글오아이디가들어간경우0000000000000000000000 refs/heads/main 0000000000000000000000000000000000000000\n",
+            "refs/heads/main 0000000000000000000000000000000000000000 refs/heads/main\n",
+            "refs/heads/main zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz refs/heads/main 0000000000000000000000000000000000000000\n",
+        ];
+        for stdin in bad_inputs {
+            assert!(
+                run_pre_push_hook(&repo, stdin).is_err(),
+                "malformed pre-push stdin must fail-closed: {stdin}"
+            );
+        }
+
+        // Empty stdin is clean (0 commits)
+        let empty = run_pre_push_hook(&repo, "   \n\n").unwrap();
+        assert!(empty.is_clean());
+        assert_eq!(empty.checked_commits, 0);
+
+        // All-zero 64-char SHA-256 deletion line is safely ignored
+        let z64 = "0".repeat(64);
+        let del64 = format!("(delete) {z64} refs/heads/old {z64}\n");
+        let rep = run_pre_push_hook(&repo, &del64).unwrap();
+        assert!(rep.is_clean());
+        assert_eq!(rep.checked_commits, 0);
+
+        let _ = fs::remove_dir_all(repo);
     }
 }

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -148,6 +149,10 @@ pub fn is_forbidden_path(path: &Path) -> bool {
             | ".credentials.json"
             | "oauth_creds.json"
             | "credentials.json"
+            | "id_rsa"
+            | "id_ed25519"
+            | "id_ecdsa"
+            | "id_dsa"
             | ".env"
             | "cookies"
             | "cookies.sqlite"
@@ -212,7 +217,7 @@ fn has_reparse_in_chain(path: &Path) -> bool {
 }
 
 fn read_bounded_log(path: &Path) -> Option<(String, i64)> {
-    if is_forbidden_path(path) || !path.is_file() || has_reparse_in_chain(path) {
+    if is_forbidden_path(path) || has_reparse_in_chain(path) || !path.is_file() {
         return None;
     }
     let meta = fs::metadata(path).ok()?;
@@ -225,7 +230,16 @@ fn read_bounded_log(path: &Path) -> Option<(String, i64)> {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let text = fs::read_to_string(path).ok()?;
+    let file = fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
+    file.take(MAX_LOG_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut buf)
+        .ok()?;
+    if (buf.len() as u64) > MAX_LOG_FILE_BYTES {
+        return None;
+    }
+    let decoded = String::from_utf8_lossy(&buf);
+    let text = decoded.trim_start_matches('\u{feff}').to_owned();
     Some((text, mtime))
 }
 
@@ -264,8 +278,8 @@ pub fn analyze_with_roots(
             .unwrap_or(0)
     });
     let today_day = now_secs.div_euclid(86_400);
-    let start_day = today_day - i64::from(window_days - 1);
-    let cutoff_secs = start_day * 86_400;
+    let start_day = today_day.saturating_sub(i64::from(window_days - 1));
+    let cutoff_secs = start_day.saturating_mul(86_400);
 
     let mut discovered: Vec<(String, PathBuf)> = Vec::new();
     collect_agent_logs(home, appdata, localappdata, extra_roots, &mut discovered);
@@ -320,6 +334,7 @@ pub fn analyze_with_roots(
         let mut fail_streak = 0usize;
         let mut emitted_fail_targets = BTreeSet::new();
         let mut edit_windows: HashMap<String, VecDeque<i64>> = HashMap::new();
+        let mut recent_edits: VecDeque<(String, i64)> = VecDeque::new();
         let mut emitted_edit_targets = BTreeSet::new();
         let mut session_thrash = 0usize;
         let mut last_ts = file_mtime;
@@ -327,7 +342,7 @@ pub fn analyze_with_roots(
         for (val, byte_len) in &records {
             let ts = extract_timestamp(val).unwrap_or(last_ts);
             last_ts = ts;
-            if ts < cutoff_secs || ts > now_secs + 86_400 {
+            if ts < cutoff_secs || ts > now_secs.saturating_add(86_400) {
                 continue;
             }
             let day_num = ts.div_euclid(86_400);
@@ -335,7 +350,7 @@ pub fn analyze_with_roots(
                 continue;
             }
 
-            session_turns += 1;
+            session_turns = session_turns.saturating_add(1);
             min_ts = Some(min_ts.map_or(ts, |m| m.min(ts)));
             max_ts = Some(max_ts.map_or(ts, |m| m.max(ts)));
             session_days.insert(day_num);
@@ -345,7 +360,7 @@ pub fn analyze_with_roots(
             session_est = session_est.saturating_add(est);
 
             let d_entry = day_acc.entry(day_num).or_default();
-            d_entry.turns += 1;
+            d_entry.turns = d_entry.turns.saturating_add(1);
             d_entry.tokens = d_entry.tokens.saturating_add(exact.saturating_add(est));
             d_entry.sessions.insert(session_id.clone());
 
@@ -353,7 +368,7 @@ pub fn analyze_with_roots(
             if let Some((tool_name, failed)) = extract_tool_outcome(val) {
                 if failed {
                     if last_failed_tool.as_deref() == Some(tool_name.as_str()) {
-                        fail_streak += 1;
+                        fail_streak = fail_streak.saturating_add(1);
                     } else {
                         last_failed_tool = Some(tool_name.clone());
                         fail_streak = 1;
@@ -361,8 +376,8 @@ pub fn analyze_with_roots(
                     if fail_streak >= REPEATED_FAILURE_THRESHOLD
                         && emitted_fail_targets.insert(tool_name.clone())
                     {
-                        session_thrash += 1;
-                        d_entry.thrash_count += 1;
+                        session_thrash = session_thrash.saturating_add(1);
+                        d_entry.thrash_count = d_entry.thrash_count.saturating_add(1);
                         thrash_alerts.push(ThrashAlert {
                             kind: ThrashKind::RepeatedToolFailure,
                             agent: inferred_agent.clone(),
@@ -381,12 +396,12 @@ pub fn analyze_with_roots(
                 }
             }
 
-            // 2) Edit oscillation detection (6+ edits to same file within 300s)
+            // 2) Edit oscillation detection (6+ edits to same file or A->B->A->B within 300s)
             if let Some(edited_basename) = extract_edited_file_basename(val) {
                 let q = edit_windows.entry(edited_basename.clone()).or_default();
                 q.push_back(ts);
                 while let Some(&front) = q.front() {
-                    if ts - front > EDIT_OSCILLATION_WINDOW_SECS {
+                    if ts.abs_diff(front) > EDIT_OSCILLATION_WINDOW_SECS as u64 {
                         q.pop_front();
                     } else {
                         break;
@@ -396,8 +411,8 @@ pub fn analyze_with_roots(
                     && emitted_edit_targets.insert(edited_basename.clone())
                 {
                     let count = q.len();
-                    session_thrash += 1;
-                    d_entry.thrash_count += 1;
+                    session_thrash = session_thrash.saturating_add(1);
+                    d_entry.thrash_count = d_entry.thrash_count.saturating_add(1);
                     thrash_alerts.push(ThrashAlert {
                         kind: ThrashKind::EditOscillation,
                         agent: inferred_agent.clone(),
@@ -410,6 +425,46 @@ pub fn analyze_with_roots(
                         ),
                     });
                 }
+
+                // Detect alternating A->B->A->B edit oscillation within 5 minutes
+                recent_edits.push_back((edited_basename, ts));
+                while let Some((_, front_ts)) = recent_edits.front() {
+                    if ts.abs_diff(*front_ts) > EDIT_OSCILLATION_WINDOW_SECS as u64 {
+                        recent_edits.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                if recent_edits.len() >= 4 {
+                    let n = recent_edits.len();
+                    let (f0, t0) = &recent_edits[n - 4];
+                    let (f1, _) = &recent_edits[n - 3];
+                    let (f2, _) = &recent_edits[n - 2];
+                    let (f3, t3) = &recent_edits[n - 1];
+                    if f0 == f2
+                        && f1 == f3
+                        && f0 != f1
+                        && t3.abs_diff(*t0) <= EDIT_OSCILLATION_WINDOW_SECS as u64
+                    {
+                        let (lo, hi) = if f0 < f1 { (f0, f1) } else { (f1, f0) };
+                        let pair_target = format!("{lo}<->{hi}");
+                        if emitted_edit_targets.insert(pair_target.clone()) {
+                            session_thrash = session_thrash.saturating_add(1);
+                            d_entry.thrash_count = d_entry.thrash_count.saturating_add(1);
+                            thrash_alerts.push(ThrashAlert {
+                                kind: ThrashKind::EditOscillation,
+                                agent: inferred_agent.clone(),
+                                session_id: session_id.clone(),
+                                target: pair_target.clone(),
+                                count: 4,
+                                window_secs: EDIT_OSCILLATION_WINDOW_SECS as u64,
+                                summary: format!(
+                                    "Alternating edit oscillation '{pair_target}' within 5 minutes."
+                                ),
+                            });
+                        }
+                    }
+                }
             }
         }
 
@@ -418,26 +473,26 @@ pub fn analyze_with_roots(
         }
 
         let span_secs = match (min_ts, max_ts) {
-            (Some(lo), Some(hi)) if hi > lo => (hi - lo) as u64,
+            (Some(lo), Some(hi)) if hi > lo => hi.abs_diff(lo),
             _ => 60,
         };
         let active_mins = span_secs.div_ceil(60).clamp(1, 8 * 60);
 
         let a_entry = agent_acc.entry(inferred_agent.clone()).or_default();
-        a_entry.sessions += 1;
-        a_entry.turns += session_turns;
+        a_entry.sessions = a_entry.sessions.saturating_add(1);
+        a_entry.turns = a_entry.turns.saturating_add(session_turns);
         a_entry.exact_tokens = a_entry.exact_tokens.saturating_add(session_exact);
         a_entry.estimated_tokens = a_entry.estimated_tokens.saturating_add(session_est);
         a_entry.active_minutes = a_entry.active_minutes.saturating_add(active_mins);
-        a_entry.thrash_count += session_thrash;
+        a_entry.thrash_count = a_entry.thrash_count.saturating_add(session_thrash);
 
         let r_entry = repo_acc.entry(inferred_repo).or_default();
-        r_entry.sessions += 1;
-        r_entry.turns += session_turns;
+        r_entry.sessions = r_entry.sessions.saturating_add(1);
+        r_entry.turns = r_entry.turns.saturating_add(session_turns);
         r_entry.total_tokens = r_entry
             .total_tokens
             .saturating_add(session_exact.saturating_add(session_est));
-        r_entry.thrash_count += session_thrash;
+        r_entry.thrash_count = r_entry.thrash_count.saturating_add(session_thrash);
     }
 
     let mut by_agent: Vec<AgentLedgerSummary> = agent_acc
@@ -505,12 +560,27 @@ pub fn analyze_with_roots(
         }
     }
 
-    let total_sessions: usize = by_agent.iter().map(|a| a.sessions).sum();
-    let total_turns: usize = by_agent.iter().map(|a| a.turns).sum();
-    let exact_tokens: u64 = by_agent.iter().map(|a| a.exact_tokens).sum();
-    let estimated_tokens: u64 = by_agent.iter().map(|a| a.estimated_tokens).sum();
+    let total_sessions: usize = by_agent
+        .iter()
+        .map(|a| a.sessions)
+        .fold(0usize, usize::saturating_add);
+    let total_turns: usize = by_agent
+        .iter()
+        .map(|a| a.turns)
+        .fold(0usize, usize::saturating_add);
+    let exact_tokens: u64 = by_agent
+        .iter()
+        .map(|a| a.exact_tokens)
+        .fold(0u64, u64::saturating_add);
+    let estimated_tokens: u64 = by_agent
+        .iter()
+        .map(|a| a.estimated_tokens)
+        .fold(0u64, u64::saturating_add);
     let total_tokens = exact_tokens.saturating_add(estimated_tokens);
-    let active_minutes: u64 = by_agent.iter().map(|a| a.active_minutes).sum();
+    let active_minutes: u64 = by_agent
+        .iter()
+        .map(|a| a.active_minutes)
+        .fold(0u64, u64::saturating_add);
     let thrash_count = thrash_alerts.len();
 
     LedgerReport {
@@ -793,7 +863,23 @@ fn normalize_agent_name(raw: &str) -> String {
         "roo" | "roo-code" | "roo code" => "Roo Code".into(),
         "aider" | "continue" | "aider-continue" => "Aider / Continue".into(),
         "openbot" => "OpenBot".into(),
-        other if !other.is_empty() => raw.trim().to_owned(),
+        other if !other.is_empty() => {
+            if raw.contains('\\') || raw.contains('/') || raw.contains(' ') || raw.len() > 32 {
+                "Unknown".into()
+            } else {
+                let clean: String = raw
+                    .trim()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                    .take(32)
+                    .collect();
+                if clean.is_empty() {
+                    "Unknown".into()
+                } else {
+                    clean
+                }
+            }
+        }
         _ => "Unknown".into(),
     }
 }
@@ -826,7 +912,8 @@ fn infer_agent_from_path(path: &Path) -> String {
 }
 
 fn parse_records(text: &str) -> Vec<(Value, usize)> {
-    let trimmed = text.trim();
+    let cleaned = text.trim_start_matches('\u{feff}').replace('\0', "\n");
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return Vec::new();
     }
@@ -836,10 +923,10 @@ fn parse_records(text: &str) -> Vec<(Value, usize)> {
             return expand_json_value(val, trimmed.len());
         }
     }
-    // JSONL line-by-line
+    // JSONL line-by-line (recovering valid lines around truncated/corrupt lines)
     let mut records = Vec::new();
-    for line in text.lines() {
-        let l = line.trim();
+    for line in cleaned.lines() {
+        let l = line.trim().trim_start_matches('\u{feff}');
         if l.is_empty() {
             continue;
         }
@@ -1039,7 +1126,40 @@ fn infer_repo_from_path(path: &Path) -> Option<String> {
 
 fn sanitize_basename(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches(['/', '\\']);
-    let last = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let is_unc = trimmed.starts_with("\\\\") || trimmed.starts_with("//");
+    let segments: Vec<&str> = trimmed
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return String::new();
+    }
+    // Never emit UNC server/share roots (`\\server` or `\\server\share`)
+    if is_unc && segments.len() <= 2 {
+        return String::new();
+    }
+    // Never emit OS user profile roots (`<drive>:\Users\<user>`, `/Users/<user>`, `/home/<user>`)
+    if segments.len() == 2
+        && (segments[0].eq_ignore_ascii_case("users") || segments[0].eq_ignore_ascii_case("home"))
+    {
+        return String::new();
+    }
+    if segments.len() == 3
+        && segments[0].len() == 2
+        && segments[0].as_bytes()[0].is_ascii_alphabetic()
+        && segments[0].as_bytes()[1] == b':'
+        && (segments[1].eq_ignore_ascii_case("users") || segments[1].eq_ignore_ascii_case("home"))
+    {
+        return String::new();
+    }
+    let last = *segments.last().unwrap_or(&"");
+    // Reject bare drive roots like `C:`
+    if last.len() == 2 && last.as_bytes()[0].is_ascii_alphabetic() && last.as_bytes()[1] == b':' {
+        return String::new();
+    }
     last.chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(64)
@@ -1082,6 +1202,25 @@ fn compute_heatmap_level(tokens: u64, turns: usize, max_tokens: u64) -> u8 {
     }
 }
 
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn max_day_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
 fn parse_iso_epoch_secs(input: &str) -> Option<i64> {
     let b = input.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
@@ -1093,11 +1232,19 @@ fn parse_iso_epoch_secs(input: &str) -> Option<i64> {
     let hour: i64 = input.get(11..13)?.parse().ok()?;
     let min: i64 = input.get(14..16)?.parse().ok()?;
     let sec: i64 = input.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+    if !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day == 0
+        || day > max_day_in_month(year, month)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=59).contains(&sec)
+    {
         return None;
     }
     let days = days_from_civil(year, month, day);
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+    days.checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -1492,5 +1639,279 @@ mod tests {
         file.set_len(MAX_LOG_FILE_BYTES + 1024).unwrap();
         assert!(read_bounded_log(&big).is_none());
         let _ = fs::remove_dir_all(root);
+    }
+
+    // --- Round 2 (B-6): Deterministic PRNG Fuzzing, Privacy Property & Thrash Boundary Tests ---
+
+    struct SplitMix64(u64);
+
+    impl SplitMix64 {
+        fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+    }
+
+    #[test]
+    fn fuzz_1024_seeds_truncated_jsonl_nul_non_utf8_u64_max_and_malformed_iso8601() {
+        let mut rng = SplitMix64::new(0xAE61_5B06_0002);
+        let iso_cases = [
+            "2024-02-29T12:00:00Z", // valid leap day
+            "2025-02-29T12:00:00Z", // invalid non-leap day
+            "2026-04-31T00:00:00Z", // invalid 31st of April
+            "9999-12-31T23:59:59Z", // far future
+            "0000-00-00T00:00:00Z", // zero date
+            "-001-01-01T00:00:00Z", // negative year
+            "2026-한글-01T00:00:00Z",
+            "🚀🔥🎉✨-01-01T00:00:00Z",
+            "not-a-timestamp",
+            "",
+        ];
+
+        for seed in 0..1024usize {
+            let mode = seed % 6;
+            match mode {
+                0 => {
+                    // Truncated JSONL + NUL bytes + valid line recovery
+                    let mut raw = Vec::new();
+                    raw.extend_from_slice(b"\xEF\xBB\xBF");
+                    raw.extend_from_slice(b"{\"timestamp\":1781524700,\"usage\":{\"total_tokens\":42}}\n");
+                    raw.extend_from_slice(b"\0\0{\"timestamp\":1781524710,\"partial\":\"cut-off-by-reboot");
+                    raw.extend_from_slice(b"\0{\"timestamp\":1781524720,\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}\n");
+                    let decoded = String::from_utf8_lossy(&raw);
+                    let recs = parse_records(&decoded);
+                    assert!(recs.len() >= 2, "seed {seed}: should recover valid lines around NUL/truncation");
+                }
+                1 => {
+                    // Truncated 4-byte UTF-8 emoji and invalid UTF-8 bytes
+                    let mut raw = b"{\"timestamp\":1781524700,\"prompt\":\"hello ".to_vec();
+                    // Valid 4-byte emoji is F0 9F 9A 80; push only first 2 bytes + invalid FF FE
+                    raw.extend_from_slice(&[0xF0, 0x9F, 0xFF, 0xFE, b'\n']);
+                    raw.extend_from_slice(b"{\"timestamp\":1781524750,\"usage\":{\"total_tokens\":99}}\n");
+                    let decoded = String::from_utf8_lossy(&raw);
+                    let recs = parse_records(&decoded);
+                    assert_eq!(recs.len(), 1, "seed {seed}: must recover valid line after broken UTF-8");
+                }
+                2 => {
+                    // u64::MAX near-overflow token extraction
+                    let near_max = u64::MAX - (rng.next_u64() % 100);
+                    let v = serde_json::json!({
+                        "usage": {
+                            "input_tokens": near_max,
+                            "output_tokens": u64::MAX - 5,
+                            "total_tokens": u64::MAX
+                        }
+                    });
+                    let (exact, est) = extract_tokens(&v, 256);
+                    assert_eq!(exact, u64::MAX);
+                    assert_eq!(est, 0);
+                }
+                3 => {
+                    // Malformed / leap-year / future / non-ASCII ISO-8601
+                    let s = iso_cases[seed % iso_cases.len()];
+                    let parsed = parse_iso_epoch_secs(s);
+                    if s == "2024-02-29T12:00:00Z" || s == "9999-12-31T23:59:59Z" {
+                        assert!(parsed.is_some(), "valid ISO should parse: {s}");
+                    } else {
+                        assert!(parsed.is_none(), "invalid ISO should return None: {s}");
+                    }
+                }
+                4 => {
+                    // Reversed / extreme i64 timestamps
+                    let ts_val = if seed % 2 == 0 {
+                        i64::MIN / 2
+                    } else {
+                        i64::MAX / 2
+                    };
+                    let v = serde_json::json!({"timestamp": ts_val});
+                    let _ = extract_timestamp(&v);
+                }
+                _ => {
+                    // Random fuzz bytes decoded lossily
+                    let len = 16 + (rng.next_u64() as usize % 200);
+                    let mut raw = Vec::with_capacity(len);
+                    for _ in 0..len {
+                        raw.push((rng.next_u64() & 0xFF) as u8);
+                    }
+                    let decoded = String::from_utf8_lossy(&raw);
+                    let _ = parse_records(&decoded);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn u64_max_token_summation_across_multiple_agents_saturates_without_panic() {
+        let root = temp_root();
+        let claude_dir = root.join(".claude").join("projects").join("proj-a");
+        let codex_dir = root.join(".codex").join("sessions");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::create_dir_all(&codex_dir).unwrap();
+
+        let huge = u64::MAX - 10;
+        fs::write(
+            claude_dir.join("s1.jsonl"),
+            format!("{{\"timestamp\":{},\"usage\":{{\"input_tokens\":{huge},\"output_tokens\":500}}}}\n", FIXED_NOW - 100),
+        )
+        .unwrap();
+        fs::write(
+            codex_dir.join("s2.jsonl"),
+            format!("{{\"timestamp\":{},\"usage\":{{\"total_tokens\":{huge}}}}}\n", FIXED_NOW - 50),
+        )
+        .unwrap();
+
+        let report = analyze_with_roots(&root, None, None, 7, &[], Some(FIXED_NOW));
+        assert_eq!(report.exact_tokens, u64::MAX);
+        assert_eq!(report.total_tokens, u64::MAX);
+        assert_eq!(report.total_sessions, 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn non_utf8_and_truncated_bytes_on_disk_are_recovered_by_analyze_with_roots() {
+        let root = temp_root();
+        let dir = root.join(".codex").join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\xEF\xBB\xBF");
+        bytes.extend_from_slice(
+            format!("{{\"timestamp\":{},\"usage\":{{\"total_tokens\":321}}}}\n", FIXED_NOW - 60)
+                .as_bytes(),
+        );
+        // Invalid UTF-8 + NUL + truncated 4-byte emoji
+        bytes.extend_from_slice(&[0xFF, 0xFE, 0x00, 0xF0, 0x9F, b'\n']);
+        bytes.extend_from_slice(
+            format!("{{\"timestamp\":{},\"usage\":{{\"total_tokens\":100}}}}\n", FIXED_NOW - 30)
+                .as_bytes(),
+        );
+        fs::write(dir.join("corrupt.jsonl"), &bytes).unwrap();
+
+        let report = analyze_with_roots(&root, None, None, 7, &[], Some(FIXED_NOW));
+        assert_eq!(report.total_sessions, 1);
+        assert_eq!(report.exact_tokens, 421);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn privacy_sanitization_property_blocks_windows_unc_posix_paths_and_canary_prompts() {
+        let root = temp_root();
+        let extra = root.join("privacy_fuzz");
+        fs::create_dir_all(&extra).unwrap();
+
+        let canary_user = "SecretPerson9981";
+        let canary_server = "CorpInternalSrv77";
+        let canary_prompt = "CANARY_SECRET_PROMPT_DO_NOT_LEAK_442211";
+        let win_root = format!("{}:\\{}\\{canary_user}", 'Z', "Users");
+        let win_deep = format!("{win_root}\\workspace\\clean-repo");
+        let unc_root = format!("\\\\{canary_server}\\private_share");
+        let posix_root = format!("/home/{canary_user}");
+        let posix_deep = format!("/home/{canary_user}/src/safe.rs");
+
+        let mut lines = String::new();
+        // Record 1: Windows home root as repo, canary in prompt & malformed agent name
+        lines.push_str(&format!(
+            "{{\"agent\":\"{win_root} {canary_prompt}\",\"timestamp\":{},\"repo\":\"{}\",\"prompt\":\"{canary_prompt}\",\"usage\":{{\"total_tokens\":100}}}}\n",
+            FIXED_NOW - 200,
+            win_root.replace('\\', "\\\\")
+        ));
+        // Record 2: UNC root as cwd, POSIX home root as file_path in edit
+        lines.push_str(&format!(
+            "{{\"timestamp\":{},\"cwd\":\"{}\",\"tool\":\"edit_file\",\"file_path\":\"{posix_root}\",\"prompt\":\"{canary_prompt}\"}}\n",
+            FIXED_NOW - 150,
+            unc_root.replace('\\', "\\\\")
+        ));
+        // Record 3..8: Deep Windows/POSIX paths triggering thrash alerts
+        for i in 0..3 {
+            lines.push_str(&format!(
+                "{{\"timestamp\":{},\"cwd\":\"{}\",\"tool\":\"{}\",\"exit_code\":1,\"prompt\":\"{canary_prompt}\"}}\n",
+                FIXED_NOW - 120 + i * 10,
+                win_deep.replace('\\', "\\\\"),
+                posix_deep
+            ));
+        }
+
+        fs::write(extra.join("priv.jsonl"), lines).unwrap();
+        let report = analyze_with_roots(&root, None, None, 7, &[extra], Some(FIXED_NOW));
+        let serialized = serde_json::to_string(&report).unwrap();
+
+        assert!(!serialized.contains(canary_user), "username leaked: {serialized}");
+        assert!(!serialized.contains(canary_server), "UNC server leaked: {serialized}");
+        assert!(!serialized.contains(canary_prompt), "canary prompt leaked: {serialized}");
+        assert!(!serialized.contains("private_share"), "UNC share leaked: {serialized}");
+        assert!(!serialized.contains("/home/"), "POSIX home prefix leaked: {serialized}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn thrash_mutation_boundaries_for_failure_streak_and_ab_edit_oscillation() {
+        // 1. A->B->A (only 3 edits) must NOT trigger EditOscillation
+        let root1 = temp_root();
+        let d1 = root1.join(".claude").join("projects").join("osc1");
+        fs::create_dir_all(&d1).unwrap();
+        let aba = format!(
+            concat!(
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/b.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n"
+            ),
+            FIXED_NOW - 90,
+            FIXED_NOW - 60,
+            FIXED_NOW - 30
+        );
+        fs::write(d1.join("aba.jsonl"), aba).unwrap();
+        let r1 = analyze_with_roots(&root1, None, None, 7, &[], Some(FIXED_NOW));
+        assert_eq!(r1.thrash_count, 0, "A->B->A must not trigger oscillation");
+        let _ = fs::remove_dir_all(root1);
+
+        // 2. A->B->A->B within 300s MUST trigger EditOscillation
+        let root2 = temp_root();
+        let d2 = root2.join(".claude").join("projects").join("osc2");
+        fs::create_dir_all(&d2).unwrap();
+        let abab = format!(
+            concat!(
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/b.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/b.rs\"}}\n"
+            ),
+            FIXED_NOW - 300,
+            FIXED_NOW - 200,
+            FIXED_NOW - 100,
+            FIXED_NOW
+        );
+        fs::write(d2.join("abab.jsonl"), abab).unwrap();
+        let r2 = analyze_with_roots(&root2, None, None, 7, &[], Some(FIXED_NOW));
+        assert_eq!(r2.thrash_count, 1, "A->B->A->B within 300s must trigger oscillation");
+        assert_eq!(r2.thrash_alerts[0].kind, ThrashKind::EditOscillation);
+        assert_eq!(r2.thrash_alerts[0].target, "a.rs<->b.rs");
+        let _ = fs::remove_dir_all(root2);
+
+        // 3. A->B->A->B spanning 301s (outside 5-minute window) must NOT trigger EditOscillation
+        let root3 = temp_root();
+        let d3 = root3.join(".claude").join("projects").join("osc3");
+        fs::create_dir_all(&d3).unwrap();
+        let abab_slow = format!(
+            concat!(
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/b.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/a.rs\"}}\n",
+                "{{\"timestamp\":{},\"tool\":\"edit_file\",\"file_path\":\"src/b.rs\"}}\n"
+            ),
+            FIXED_NOW - 301,
+            FIXED_NOW - 200,
+            FIXED_NOW - 100,
+            FIXED_NOW
+        );
+        fs::write(d3.join("abab_slow.jsonl"), abab_slow).unwrap();
+        let r3 = analyze_with_roots(&root3, None, None, 7, &[], Some(FIXED_NOW));
+        assert_eq!(r3.thrash_count, 0, "A->B->A->B over 301s must not trigger oscillation");
+        let _ = fs::remove_dir_all(root3);
     }
 }

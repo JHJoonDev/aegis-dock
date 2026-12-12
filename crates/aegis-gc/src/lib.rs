@@ -20,6 +20,15 @@ use std::time::{Duration, SystemTime};
 const HARD_DENY_EXACT: &[&str] = &[
     ".credentials.json",
     "oauth_creds.json",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "cookies",
+    "login data",
+    "web data",
+    "logins.json",
+    "local state",
     "accounts",
     "settings.json",
     "trustedfolders.json",
@@ -206,6 +215,7 @@ pub fn is_hard_denied(path: &Path) -> bool {
             || lower.ends_with(".db")
             || lower.ends_with(".db-wal")
             || lower.ends_with(".db-shm")
+            || lower.contains("keyring")
             || lower.ends_with(".pem")
             || lower.ends_with(".key")
             || lower.ends_with(".p12")
@@ -483,7 +493,7 @@ fn measure_tree(path: &Path) -> Option<(usize, u64, SystemTime)> {
             if cm.is_dir() {
                 stack.push(p);
             } else if cm.is_file() {
-                files += 1;
+                files = files.saturating_add(1);
                 bytes = bytes.saturating_add(cm.len());
             }
         }
@@ -495,8 +505,8 @@ fn measure_tree(path: &Path) -> Option<(usize, u64, SystemTime)> {
 pub fn plan_gc(opts: &GcOptions) -> GcPlan {
     let busy = check_busy_state(opts);
     let now = SystemTime::now();
-    let min_age_s1 = Duration::from_secs(opts.min_age_minutes * 60);
-    let min_age_s2 = Duration::from_secs(opts.stage2_min_age_days * 86_400);
+    let min_age_s1 = Duration::from_secs(opts.min_age_minutes.saturating_mul(60));
+    let min_age_s2 = Duration::from_secs(opts.stage2_min_age_days.saturating_mul(86_400));
 
     let mut candidates = Vec::new();
     let mut protected_skips = 0usize;
@@ -591,19 +601,19 @@ pub fn plan_gc(opts: &GcOptions) -> GcPlan {
         .iter()
         .filter(|c| c.stage == GcStage::Stage1SafeCache)
         .map(|c| c.bytes)
-        .sum();
+        .fold(0u64, u64::saturating_add);
     let stage2_bytes = candidates
         .iter()
         .filter(|c| c.stage == GcStage::Stage2StaleBuild)
         .map(|c| c.bytes)
-        .sum();
+        .fold(0u64, u64::saturating_add);
 
     GcPlan {
         busy,
         candidates,
         stage1_bytes,
         stage2_bytes,
-        total_bytes: stage1_bytes + stage2_bytes,
+        total_bytes: stage1_bytes.saturating_add(stage2_bytes),
         protected_skips,
     }
 }
@@ -930,5 +940,127 @@ mod tests {
         let busy = check_busy_state(&opts);
         assert!(busy.is_busy);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // --- Round 2 (B-6): Allowlist, Credential, Lock & Nested Junction Invariant Tests ---
+
+    #[test]
+    fn dry_run_and_apply_never_touch_non_allowlisted_or_credential_files() {
+        let home = temp_home();
+
+        // Non-allowlisted user data
+        let docs = home.join("Documents");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join("important.txt"), "keep-me").unwrap();
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(home.join(".codex").join("config.toml"), "model = \"o3\"").unwrap();
+
+        // Credential & browser login files placed INSIDE allowlisted cache dir
+        let debug = home.join(".claude").join("debug");
+        fs::create_dir_all(&debug).unwrap();
+        let protected_names = [
+            "auth.json",
+            ".credentials.json",
+            "oauth_creds.json",
+            "id_rsa",
+            "id_ed25519",
+            "Cookies",
+            "key4.db",
+            ".env",
+            "cert.pem",
+            "priv.key",
+        ];
+        for name in protected_names {
+            fs::write(debug.join(name), "SECRET_CREDENTIAL").unwrap();
+        }
+        // Plus one safe reclaimable cache log
+        let safe_log = debug.join("old-trace.log");
+        fs::write(&safe_log, "reclaimable-bytes").unwrap();
+
+        let opts = GcOptions {
+            home_dir: home.clone(),
+            workspace_roots: vec![],
+            min_age_minutes: 0,
+            stage2_min_age_days: 30,
+            include_stage2: false,
+            active_window_secs: 0,
+            check_running_processes: false,
+            use_recycle_bin: false,
+        };
+
+        // Dry-run plan must ONLY list safe_log and skip all protected files
+        let plan = plan_gc(&opts);
+        assert_eq!(plan.candidates.len(), 1);
+        assert_eq!(plan.candidates[0].path, safe_log);
+        assert!(plan.protected_skips >= protected_names.len());
+
+        // Apply must ONLY delete safe_log and preserve all non-allowlisted + credential files
+        let res = apply_gc(&opts);
+        assert_eq!(res.status, "applied");
+        assert_eq!(res.reclaimed_items, 1);
+        assert!(!safe_log.exists());
+        assert!(docs.join("important.txt").is_file());
+        assert!(home.join(".codex").join("config.toml").is_file());
+        for name in protected_names {
+            assert!(
+                debug.join(name).is_file(),
+                "protected credential file {name} must never be deleted"
+            );
+        }
+
+        // Saturating arithmetic: extreme u64::MAX ages must not panic
+        let extreme_opts = GcOptions {
+            min_age_minutes: u64::MAX,
+            stage2_min_age_days: u64::MAX,
+            ..opts
+        };
+        let extreme_plan = plan_gc(&extreme_opts);
+        assert!(extreme_plan.candidates.is_empty());
+
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nested_windows_junction_is_blocked_in_both_dry_run_and_apply() {
+        use std::process::Command;
+        let home = temp_home();
+        let outside = home.join("vault-outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "do-not-delete").unwrap();
+
+        let nested_parent = home.join(".claude").join("debug").join("nested-run");
+        fs::create_dir_all(&nested_parent).unwrap();
+        fs::write(nested_parent.join("normal.log"), "temp").unwrap();
+        let junc = nested_parent.join("sub-junction");
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junc)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let opts = GcOptions {
+            home_dir: home.clone(),
+            workspace_roots: vec![],
+            min_age_minutes: 0,
+            stage2_min_age_days: 30,
+            include_stage2: false,
+            active_window_secs: 0,
+            check_running_processes: false,
+            use_recycle_bin: false,
+        };
+
+        let plan = plan_gc(&opts);
+        assert!(plan.candidates.is_empty(), "nested junction must disqualify entire candidate in dry-run");
+        assert!(plan.protected_skips >= 1);
+
+        let res = apply_gc(&opts);
+        assert_eq!(res.reclaimed_items, 0);
+        assert!(outside.join("secret.txt").is_file(), "junction target must remain untouched");
+
+        let _ = fs::remove_dir(&junc);
+        let _ = fs::remove_dir_all(home);
     }
 }
