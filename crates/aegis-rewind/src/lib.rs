@@ -197,10 +197,7 @@ pub fn is_hard_denylisted(file_name: &str) -> bool {
     {
         return true;
     }
-    if lower.ends_with(".pem") || lower.ends_with(".key") {
-        return true;
-    }
-    false
+    lower.ends_with(".pem") || lower.ends_with(".key")
 }
 
 /// Returns `true` if a directory name is excluded from rewind operations.

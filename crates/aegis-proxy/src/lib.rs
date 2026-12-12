@@ -531,13 +531,9 @@ pub fn contains_protected_credential_path(raw: &str) -> bool {
     }
     // Check decoded string for multi-word credential filenames like `login data`.
     let norm = normalize_for_path_check(raw);
-    if norm.contains("login data")
+    norm.contains("login data")
         || norm.contains(".aws/credentials")
         || norm.contains(".ssh/id_")
-    {
-        return true;
-    }
-    false
 }
 
 fn check_single_path_candidate(candidate: &str) -> bool {
@@ -588,10 +584,7 @@ fn is_sensitive_filename(name: &str) -> bool {
     {
         return true;
     }
-    if clean.ends_with(".pem") || clean.ends_with(".key") {
-        return true;
-    }
-    false
+    clean.ends_with(".pem") || clean.ends_with(".key")
 }
 
 /// Policy 2: Check whether an argument string attempts destructive shell or remote execution.
