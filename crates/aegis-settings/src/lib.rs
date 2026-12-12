@@ -104,6 +104,11 @@ pub enum Message {
     FirewallGcPreview { include_stage2: bool },
     /// Execute session-safe Cache GC (blocked fail-closed when active sessions exist).
     FirewallGcApply { include_stage2: bool },
+    /// Save a quick `.git`-untouched Rewind snapshot for the active watched workspace.
+    FirewallRewindSave {
+        workspace: Option<PathBuf>,
+        label: Option<String>,
+    },
 }
 
 /// Result the native host uses to update the document or schedule a save.
@@ -359,7 +364,8 @@ impl SettingsState {
             | Message::FirewallDisarmRepo { .. }
             | Message::FirewallScanRepo { .. }
             | Message::FirewallGcPreview { .. }
-            | Message::FirewallGcApply { .. } => return Ok(Outcome::Native),
+            | Message::FirewallGcApply { .. }
+            | Message::FirewallRewindSave { .. } => return Ok(Outcome::Native),
         }
         self.dirty_since = Some(Instant::now());
         self.pending.push(change);

@@ -1,4 +1,4 @@
-//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`, `mcp-guard`, `ledger`).
+//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`, `mcp-guard`, `ledger`, `rewind`, `mcp-proxy`).
 
 use aegis_core::config::DockConfig;
 use std::collections::BTreeSet;
@@ -10,13 +10,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Dispatch a firewall CLI subcommand if the first argument matches; returns `Some(exit_code)`.
 pub fn try_run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
-    if !matches!(first, "audit" | "git-guard" | "gc" | "mcp-guard" | "ledger") {
+    if !matches!(
+        first,
+        "audit" | "git-guard" | "gc" | "mcp-guard" | "ledger" | "rewind" | "mcp-proxy"
+    ) {
         return None;
     }
     #[cfg(windows)]
-    unsafe {
-        use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    if first != "mcp-proxy" {
+        unsafe {
+            use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
     }
     let code = match first {
         "audit" => run_audit(&args[1..]),
@@ -24,6 +29,8 @@ pub fn try_run(args: &[OsString]) -> Option<i32> {
         "gc" => run_gc(&args[1..]),
         "mcp-guard" => run_mcp_guard(&args[1..]),
         "ledger" => run_ledger(&args[1..]),
+        "rewind" => run_rewind(&args[1..]),
+        "mcp-proxy" => run_mcp_proxy(&args[1..]),
         _ => unreachable!(),
     };
     Some(code)
@@ -401,4 +408,259 @@ fn run_ledger(args: &[OsString]) -> i32 {
         );
     }
     0
+}
+
+fn run_rewind(args: &[OsString]) -> i32 {
+    let Some(sub) = args.first().and_then(|s| s.to_str()) else {
+        eprintln!("aegis-dock rewind: specify subcommand (save | list | diff | restore)");
+        return 2;
+    };
+    if matches!(sub, "--help" | "-h") {
+        println!("aegis-dock rewind <save|list|diff|restore> [--workspace DIR] [--label TEXT] [--id SNAP_ID] [--dry-run] [--store DIR] [--json]");
+        return 0;
+    }
+
+    let mut workspace = PathBuf::from(".");
+    let mut store: Option<PathBuf> = None;
+    let mut label = String::from("manual");
+    let mut snap_id: Option<String> = None;
+    let mut dry_run = false;
+    let mut json = false;
+
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--workspace") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock rewind: --workspace requires a path");
+                    return 2;
+                };
+                workspace = PathBuf::from(v);
+            }
+            Some("--store") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock rewind: --store requires a path");
+                    return 2;
+                };
+                store = Some(PathBuf::from(v));
+            }
+            Some("--label") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock rewind: --label requires a value");
+                    return 2;
+                };
+                label = v.to_string_lossy().into_owned();
+            }
+            Some("--id") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock rewind: --id requires a snapshot ID");
+                    return 2;
+                };
+                snap_id = Some(v.to_string_lossy().into_owned());
+            }
+            Some("--dry-run") => dry_run = true,
+            Some("--json") => json = true,
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock rewind <save|list|diff|restore> [--workspace DIR] [--label TEXT] [--id SNAP_ID] [--dry-run] [--store DIR] [--json]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock rewind: unknown argument");
+                return 2;
+            }
+        }
+    }
+
+    let store_dir = store.unwrap_or_else(|| aegis_rewind::default_store_dir(&workspace));
+    match sub {
+        "save" => match aegis_rewind::save_snapshot(&workspace, &store_dir, &label) {
+            Ok(summary) => {
+                if json {
+                    if let Ok(out) = serde_json::to_string_pretty(&summary) {
+                        println!("{out}");
+                    }
+                } else {
+                    println!(
+                        "AegisDock Rewind Saved: {} | files={} bytes={} skipped_denylist={} skipped_oversized={} label={}",
+                        summary.id,
+                        summary.file_count,
+                        summary.total_bytes,
+                        summary.skipped_denylist,
+                        summary.skipped_oversized,
+                        summary.label
+                    );
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("aegis-dock rewind save: {err}");
+                2
+            }
+        },
+        "list" => match aegis_rewind::list_snapshots(&workspace, &store_dir) {
+            Ok(items) => {
+                if json {
+                    if let Ok(out) = serde_json::to_string_pretty(&items) {
+                        println!("{out}");
+                    }
+                } else {
+                    println!("AegisDock Rewind Snapshots ({}):", items.len());
+                    for s in &items {
+                        println!(
+                            "  {} | files={} bytes={} pre_restore={} | {}",
+                            s.id, s.file_count, s.total_bytes, s.pre_restore, s.label
+                        );
+                    }
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("aegis-dock rewind list: {err}");
+                2
+            }
+        },
+        "diff" => {
+            let Some(id) = snap_id else {
+                eprintln!("aegis-dock rewind diff: --id is required");
+                return 2;
+            };
+            match aegis_rewind::diff_snapshot(&workspace, &store_dir, &id) {
+                Ok(diff) => {
+                    if json {
+                        if let Ok(out) = serde_json::to_string_pretty(&diff) {
+                            println!("{out}");
+                        }
+                    } else {
+                        println!(
+                            "AegisDock Rewind Diff ({}): added={} modified={} deleted={}",
+                            diff.snapshot_id,
+                            diff.added.len(),
+                            diff.modified.len(),
+                            diff.deleted.len()
+                        );
+                        for p in &diff.added {
+                            println!("  + {p}");
+                        }
+                        for p in &diff.modified {
+                            println!("  ~ {p}");
+                        }
+                        for p in &diff.deleted {
+                            println!("  - {p}");
+                        }
+                    }
+                    0
+                }
+                Err(err) => {
+                    eprintln!("aegis-dock rewind diff: {err}");
+                    2
+                }
+            }
+        }
+        "restore" => {
+            let Some(id) = snap_id else {
+                eprintln!("aegis-dock rewind restore: --id is required");
+                return 2;
+            };
+            match aegis_rewind::restore_snapshot(&workspace, &store_dir, &id, dry_run) {
+                Ok(report) => {
+                    if json {
+                        if let Ok(out) = serde_json::to_string_pretty(&report) {
+                            println!("{out}");
+                        }
+                    } else {
+                        println!(
+                            "AegisDock Rewind Restore ({}, dry_run={}): restored={} removed={} unchanged={} skipped_reparse={}",
+                            report.snapshot_id,
+                            report.dry_run,
+                            report.restored_files,
+                            report.removed_files,
+                            report.unchanged_files,
+                            report.skipped_reparse
+                        );
+                        if let Some(pre) = &report.pre_restore_snapshot {
+                            println!("  pre-restore safety snapshot: {}", pre.id);
+                        }
+                    }
+                    0
+                }
+                Err(err) => {
+                    eprintln!("aegis-dock rewind restore: {err}");
+                    2
+                }
+            }
+        }
+        _ => {
+            eprintln!("aegis-dock rewind: unknown subcommand '{sub}'");
+            2
+        }
+    }
+}
+
+fn run_mcp_proxy(args: &[OsString]) -> i32 {
+    let mut target: Option<String> = None;
+    let mut target_args: Vec<String> = Vec::new();
+    let mut audit_log: Option<PathBuf> = None;
+    let mut allowed_pkgs: Vec<String> = Vec::new();
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].to_str() {
+            Some("--target") => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("aegis-dock mcp-proxy: --target requires a command");
+                    return 2;
+                };
+                target = Some(val.to_string_lossy().into_owned());
+            }
+            Some("--audit-log") => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("aegis-dock mcp-proxy: --audit-log requires a path");
+                    return 2;
+                };
+                audit_log = Some(PathBuf::from(val));
+            }
+            Some("--allow-pkg") => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("aegis-dock mcp-proxy: --allow-pkg requires a package name");
+                    return 2;
+                };
+                allowed_pkgs.push(val.to_string_lossy().into_owned());
+            }
+            Some("--") => {
+                for rest in &args[i + 1..] {
+                    target_args.push(rest.to_string_lossy().into_owned());
+                }
+                break;
+            }
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock mcp-proxy --target CMD [--audit-log PATH] [--allow-pkg PKG] [-- ARGS...]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock mcp-proxy: unknown argument");
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let Some(cmd) = target else {
+        eprintln!("aegis-dock mcp-proxy: --target is required");
+        return 2;
+    };
+    let config = aegis_proxy::ProxyConfig {
+        audit_log,
+        allowed_ephemeral_packages: allowed_pkgs,
+        ..aegis_proxy::ProxyConfig::default()
+    };
+    match aegis_proxy::run_stdio_proxy(&cmd, &target_args, config) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("aegis-dock mcp-proxy: {err}");
+            2
+        }
+    }
 }

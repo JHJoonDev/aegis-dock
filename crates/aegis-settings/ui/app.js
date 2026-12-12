@@ -104,6 +104,14 @@ const pages = [
     "30일 활동 히트맵, 에이전트·저장소별 토큰 점유(실측/추정 구분), 헛도는 루프(Thrash)를 오프라인 분석합니다.",
     "Offline 30-day activity heatmap, per-agent/repo token ledger (Exact vs Est.), and thrash loop detection.",
   ],
+  [
+    "fw-rewind",
+    "↺",
+    "Rewind · MCP 프록시",
+    "Rewind & MCP Proxy",
+    ".git 무오염 SHA-256 타임머신 스냅샷 현황 및 로컬 stdio MCP 방화벽 래퍼 설정 스니펫을 관리합니다.",
+    "Manage .git-untouched SHA-256 Rewind snapshots and copy local stdio MCP Proxy wrapper configuration.",
+  ],
 ];
 const dockPageIds = new Set([
   "general",
@@ -118,6 +126,7 @@ const dockPageIds = new Set([
 let firewallState = {
   audit: null,
   mcp: null,
+  rewind: null,
   repos: [],
   gc: null,
   ledger: null,
@@ -1031,6 +1040,56 @@ function renderFirewallGc() {
     )
   );
 }
+function renderFirewallRewind() {
+  const rw = firewallState.rewind || {
+    workspace: "workspace",
+    snapshots: [],
+    proxy_snippet: JSON.stringify(
+      {
+        mcpServers: {
+          "aegis-guarded-server": {
+            command: "aegis-dock.exe",
+            args: [
+              "mcp-proxy",
+              "--target",
+              "npx",
+              "--",
+              "@modelcontextprotocol/server-filesystem",
+              ".",
+            ],
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  };
+  const snaps = rw.snapshots || [];
+  const rows = snaps
+    .slice(0, 20)
+    .map(
+      (s) =>
+        `<tr><td class="fw-mono">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore</span>` : ""}</td><td class="fw-mono">${esc(s.file_count ?? 0)}</td><td class="fw-mono">${formatBytes(s.total_bytes ?? 0)}</td></tr>`,
+    )
+    .join("");
+  return (
+    section(
+      "Rewind 작업폴더 타임머신 (.git 무오염 CAS)",
+      "Rewind Working-Tree Time Machine (.git-Untouched CAS)",
+      `<div class="fw-banner"><span class="fw-badge ok">CAS</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(rw.workspace || "workspace")}</strong> · ${snaps.length} ${t("스냅샷", "snapshot(s)")}</span></div>` +
+        `<div class="button-row" style="padding:10px 0"><button type="button" class="button primary" id="fw-rewind-save">${t("지금 빠른 스냅샷 저장", "Quick Save Snapshot")}</button><button type="button" class="button" id="fw-refresh">${t("새로고침", "Refresh")}</button></div>` +
+        `<table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">${t("저장된 Rewind 스냅샷이 없습니다.", "No Rewind snapshots saved yet.")}</td></tr>`}</tbody></table>`,
+      `${snaps.length} snap(s)`,
+    ) +
+    section(
+      "MCP Proxy (stdio 실시간 방화벽) 래퍼 설정 스니펫",
+      "MCP Proxy (Local stdio Firewall) Wrapper Config Snippet",
+      `<div class="fw-banner"><span class="fw-badge ok">TCP 0 · UDP 0</span><span>${t("네트워크 소켓 없이 로컬 stdin/stdout 파이프로 민감 경로·파괴적 셸·시크릿 유출을 실시간 차단합니다.", "Blocks credential paths, destructive shell calls, and leaks over local stdio pipes with zero sockets.")}</span></div>` +
+        `<pre id="fw-proxy-snippet" class="fw-mono" style="padding:12px;border-radius:8px;overflow:auto;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.1)">${esc(rw.proxy_snippet || "")}</pre>` +
+        `<div class="button-row" style="padding:8px 0"><button type="button" class="button" id="fw-proxy-copy">${t("래퍼 JSON 스니펫 복사", "Copy Wrapper JSON Snippet")}</button></div>`,
+    )
+  );
+}
 function render() {
   const info = pages.find((p) => p[0] === current) || pages[0];
   document.documentElement.lang = language();
@@ -1087,6 +1146,7 @@ function render() {
     "fw-gitguard": renderFirewallGitGuard,
     "fw-gc": renderFirewallGc,
     "fw-ledger": renderFirewallLedger,
+    "fw-rewind": renderFirewallRewind,
   }[current]();
   bind();
   updateHotkeyControl();
@@ -1384,6 +1444,21 @@ function bind() {
         kind: "firewall_gc_apply",
         include_stage2: Boolean(model.config?.firewall?.gc_stage2_enabled),
       });
+  if ($("fw-rewind-save"))
+    $("fw-rewind-save").onclick = () =>
+      send({
+        kind: "firewall_rewind_save",
+        workspace: null,
+        label: "console-quick-save",
+      });
+  if ($("fw-proxy-copy"))
+    $("fw-proxy-copy").onclick = () => {
+      const text = $("fw-proxy-snippet")?.textContent || "";
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+      toast(t("MCP Proxy 스니펫을 복사했습니다.", "MCP Proxy snippet copied."));
+    };
 }
 function rgba(color, opacity = 1) {
   color = Number(color) >>> 0;
@@ -1544,6 +1619,7 @@ window.receive = (payload) => {
     firewallState.repos = payload.data.repos || [];
     firewallState.gc = payload.data.gc;
     firewallState.ledger = payload.data.ledger || null;
+    firewallState.rewind = payload.data.rewind || null;
     firewallState.notice = payload.data.notice || null;
     if (firewallState.notice) toast(firewallState.notice);
     if (current.startsWith("fw-")) render();

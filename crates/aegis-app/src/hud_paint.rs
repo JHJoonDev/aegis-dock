@@ -18,7 +18,7 @@ const SS: f32 = 2.0;
 /// Logical width of the Obsidian Shield HUD panel.
 pub const HUD_WIDTH: f32 = 380.0;
 /// Logical height of the Obsidian Shield HUD panel.
-pub const HUD_HEIGHT: f32 = 516.0;
+pub const HUD_HEIGHT: f32 = 556.0;
 /// Shadow margin around the panel in logical pixels.
 pub const HUD_SHADOW: f32 = 16.0;
 
@@ -54,6 +54,10 @@ pub struct HudSnapshot {
     pub gc: GcPlan,
     /// Latest 7-day local Agent Ledger summary.
     pub ledger: LedgerReport,
+    /// Number of Rewind snapshots for the primary watched workspace.
+    pub rewind_snapshots: usize,
+    /// Display name of the workspace summarized in the Rewind & Proxy bar.
+    pub rewind_workspace: String,
     /// Optional status feedback line from the most recent HUD button click.
     pub status_line: String,
     /// Number of blocked secret leaks recorded in the last 7 days.
@@ -79,12 +83,33 @@ impl HudSnapshot {
         );
         let gc = aegis_gc::plan_gc(&gc_opts);
         let ledger = aegis_ledger::analyze_default(7, &[]);
+        let (rewind_workspace, rewind_snapshots) = config
+            .firewall
+            .watched_repos
+            .first()
+            .cloned()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|ws| {
+                let name = ws
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("workspace")
+                    .to_owned();
+                let store = aegis_rewind::default_store_dir(&ws);
+                let count = aegis_rewind::list_snapshots(&ws, &store)
+                    .map(|v| v.len())
+                    .unwrap_or(0);
+                (name, count)
+            })
+            .unwrap_or_else(|| ("workspace".into(), 0));
         Self {
             audit,
             mcp,
             repos,
             gc,
             ledger,
+            rewind_snapshots,
+            rewind_workspace,
             status_line: "Local-Only · Zero Telemetry · ESC to close".into(),
             leaks_7d: 0,
         }
@@ -289,6 +314,8 @@ impl HudSnapshot {
                 thrash_alerts: vec![],
                 heatmap: vec![],
             },
+            rewind_snapshots: 4,
+            rewind_workspace: "repo-1".into(),
             status_line: if gc_cleaned {
                 "Stage 1 Cleaned · 310 MB moved to Recycle Bin".into()
             } else {
@@ -410,6 +437,11 @@ pub fn format_ledger_bar(ledger: &LedgerReport) -> String {
         "Active: {} Agents · {} · Thrash Alerts: {}",
         active_agents, tok_label, ledger.thrash_count
     )
+}
+
+/// Format the 1-line Rewind & MCP Proxy summary rendered in the HUD drawer.
+pub fn format_rewind_proxy_bar(snapshots: usize, workspace: &str) -> String {
+    format!("{snapshots} Snap(s) ({workspace}) · MCP Proxy: stdio")
 }
 
 /// Render the Obsidian Shield HUD drawer into a premultiplied RGBA pixmap.
@@ -842,12 +874,37 @@ pub unsafe fn render_with_command_bar(
         false,
     )?;
 
+    // Bar 5: REWIND & PROXY 1-line summary bar
+    let c5 = rect_rel(p, 14.0, 490.0, 352.0, 34.0, s);
+    draw_card(&mut pix, c5, s);
+    draw_text(
+        &mut pix,
+        "REWIND & PROXY",
+        9.0,
+        rect_rel(p, 24.0, 498.0, 96.0, 18.0, s),
+        text_muted,
+        s,
+        700,
+        false,
+    )?;
+    let rp_summary = format_rewind_proxy_bar(snapshot.rewind_snapshots, &snapshot.rewind_workspace);
+    draw_text(
+        &mut pix,
+        &rp_summary,
+        10.5,
+        rect_rel(p, 122.0, 498.0, 234.0, 18.0, s),
+        safe_rgb,
+        s,
+        600,
+        false,
+    )?;
+
     // Footer status line
     draw_text(
         &mut pix,
         &snapshot.status_line,
         10.0,
-        rect_rel(p, 16.0, 491.0, 348.0, 18.0, s),
+        rect_rel(p, 16.0, 531.0, 348.0, 18.0, s),
         text_muted,
         s,
         400,

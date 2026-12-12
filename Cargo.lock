@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegis-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aegis-audit",
  "aegis-compat",
@@ -20,6 +20,8 @@ dependencies = [
  "aegis-gitguard",
  "aegis-ledger",
  "aegis-mcp-guard",
+ "aegis-proxy",
+ "aegis-rewind",
  "aegis-themes",
  "aegis-win",
  "image",
@@ -32,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-audit"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -41,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-compat"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aegis-core",
  "toml 0.8.2",
@@ -51,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "toml 0.8.2",
@@ -59,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-fonts"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "toml 0.8.2",
@@ -68,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -77,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-gitguard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -85,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-ledger"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -93,15 +95,32 @@ dependencies = [
 
 [[package]]
 name = "aegis-mcp-guard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "aegis-proxy"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aegis-rewind"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "aegis-settings"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aegis-audit",
  "aegis-compat",
@@ -111,6 +130,7 @@ dependencies = [
  "aegis-gitguard",
  "aegis-ledger",
  "aegis-mcp-guard",
+ "aegis-rewind",
  "aegis-themes",
  "base64 0.22.1",
  "serde",
@@ -125,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-themes"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aegis-core",
  "serde",
@@ -134,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "aegis-win"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aegis-core",
  "windows 0.58.0",

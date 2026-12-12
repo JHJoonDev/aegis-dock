@@ -25,7 +25,7 @@ use windows::{
 };
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
-const PAGES: [&str; 13] = [
+const PAGES: [&str; 14] = [
     "general",
     "icons",
     "position",
@@ -39,6 +39,7 @@ const PAGES: [&str; 13] = [
     "fw-gitguard",
     "fw-gc",
     "fw-ledger",
+    "fw-rewind",
 ];
 
 fn native_title(config: &DockConfig) -> &'static str {
@@ -134,6 +135,42 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
     );
     let gc = aegis_gc::plan_gc(&gc_opts);
     let ledger = aegis_ledger::analyze_default(state.config.firewall.ledger_days, &[]);
+    let rewind_ws = state
+        .config
+        .firewall
+        .watched_repos
+        .first()
+        .cloned()
+        .or_else(|| std::env::current_dir().ok());
+    let (rewind_ws_name, rewind_snapshots) = match rewind_ws {
+        Some(ref ws) => {
+            let name = ws
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("workspace")
+                .to_owned();
+            let store = aegis_rewind::default_store_dir(ws);
+            let snaps = aegis_rewind::list_snapshots(ws, &store).unwrap_or_default();
+            (name, snaps)
+        }
+        None => ("workspace".to_owned(), Vec::new()),
+    };
+    let proxy_snippet = serde_json::to_string_pretty(&json!({
+        "mcpServers": {
+            "aegis-guarded-server": {
+                "command": "aegis-dock.exe",
+                "args": [
+                    "mcp-proxy",
+                    "--target",
+                    "npx",
+                    "--",
+                    "@modelcontextprotocol/server-filesystem",
+                    "."
+                ]
+            }
+        }
+    }))
+    .unwrap_or_default();
     json!({
         "kind": "firewall",
         "data": {
@@ -142,6 +179,11 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
             "repos": repos,
             "gc": gc,
             "ledger": ledger,
+            "rewind": {
+                "workspace": rewind_ws_name,
+                "snapshots": rewind_snapshots,
+                "proxy_snippet": proxy_snippet,
+            },
             "notice": notice,
         }
     })
@@ -490,6 +532,22 @@ pub fn run() -> Result<(), String> {
                                 "No eligible cache items to clean.".into()
                             };
                             emit(&webview, firewall_snapshot(&state, include_stage2, Some(msg)));
+                        }
+                        Message::FirewallRewindSave { workspace, label } => {
+                            let target_ws = workspace
+                                .filter(|p| is_watched_repo(&state.config.firewall.watched_repos, p))
+                                .or_else(|| state.config.firewall.watched_repos.first().cloned())
+                                .or_else(|| std::env::current_dir().ok())
+                                .ok_or_else(|| "No workspace available for Rewind snapshot.".to_owned())?;
+                            let store = aegis_rewind::default_store_dir(&target_ws);
+                            let lbl = label.unwrap_or_else(|| "console-quick-save".to_owned());
+                            let summary = aegis_rewind::save_snapshot(&target_ws, &store, &lbl)
+                                .map_err(|e| e.to_string())?;
+                            let msg = format!(
+                                "Rewind snapshot saved: {} ({} files, {} bytes).",
+                                summary.id, summary.file_count, summary.total_bytes
+                            );
+                            emit(&webview, firewall_snapshot(&state, false, Some(msg)));
                         }
                         Message::CheckHotkey { value, request_id } => {
                             let checked = (|| -> Result<(Option<String>, bool), String> {

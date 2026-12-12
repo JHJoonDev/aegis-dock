@@ -5,22 +5,24 @@ Includes resolved optional and target-specific packages; not all are linked into
 License expressions are package metadata, not a relicensing of those dependencies.
 Full upstream notices collected from the downloaded package archives: [rust-licenses.txt](rust-licenses.txt).
 
-> **v0.3.0 Delta**: Added internal first-party workspace crates `aegis-mcp-guard` (`0.3.0`, `MIT`) and `aegis-ledger` (`0.3.0`, `MIT`). Zero external third-party crates were added; `GPL` / `AGPL` dependencies: `0`.
+> **v0.4.0 Delta**: Added internal first-party workspace crates `aegis-rewind` (`0.4.0`, `MIT`) and `aegis-proxy` (`0.4.0`, `MIT`). Zero external third-party crates were added; `GPL` / `AGPL` dependencies: `0`.
 
 | Workspace Crate | Version | Declared license |
 |---|---|---|
-| `aegis-core` | 0.3.0 | MIT |
-| `aegis-compat` | 0.3.0 | MIT |
-| `aegis-win` | 0.3.0 | MIT |
-| `aegis-fonts` | 0.3.0 | MIT |
-| `aegis-themes` | 0.3.0 | MIT |
-| `aegis-audit` | 0.3.0 | MIT |
-| `aegis-gitguard` | 0.3.0 | MIT |
-| `aegis-gc` | 0.3.0 | MIT |
-| `aegis-mcp-guard` | 0.3.0 | MIT |
-| `aegis-ledger` | 0.3.0 | MIT |
-| `aegis-app` | 0.3.0 | MIT |
-| `aegis-settings` | 0.3.0 | MIT |
+| `aegis-core` | 0.4.0 | MIT |
+| `aegis-compat` | 0.4.0 | MIT |
+| `aegis-win` | 0.4.0 | MIT |
+| `aegis-fonts` | 0.4.0 | MIT |
+| `aegis-themes` | 0.4.0 | MIT |
+| `aegis-audit` | 0.4.0 | MIT |
+| `aegis-gitguard` | 0.4.0 | MIT |
+| `aegis-gc` | 0.4.0 | MIT |
+| `aegis-mcp-guard` | 0.4.0 | MIT |
+| `aegis-ledger` | 0.4.0 | MIT |
+| `aegis-rewind` | 0.4.0 | MIT |
+| `aegis-proxy` | 0.4.0 | MIT |
+| `aegis-app` | 0.4.0 | MIT |
+| `aegis-settings` | 0.4.0 | MIT |
 
 | Package | Version | Declared license |
 |---|---|---|

@@ -33,7 +33,7 @@
 | 내장 멀티 에이전트 토큰 원장·30일 히트맵·스래시 루프 탐지 (`aegis-ledger`) | ✓ | — | — |
 | 단일 `Setup.exe` & 포터블 ZIP (Python/Node 런타임 불필요) | ✓ | ✓ | — |
 
-## 내장 5대 AI 에이전트 방화벽 (v0.3.0)
+## 내장 7대 AI 에이전트 방화벽 & 안전장치 (v0.4.0)
 
 1. **10대 에이전트 권한 감사 (`aegis-audit`)**
    - **Claude Code · Codex · Cursor · Antigravity(`agy`) · OpenCode · Devin · Windsurf · Cline · Roo Code · Aider / Continue** 설정을 읽기 전용으로 점검합니다.
@@ -50,8 +50,13 @@
    - 기본 **Dry-Run 미리보기**와 **Windows 휴지통 우선 이동**으로 안전하게 공간을 회수합니다.
 5. **내장 에이전트 원장 (`aegis-ledger`) & `Ctrl+Shift+A` 네이티브 커맨드 바**
    - 30일 인라인 SVG 활동 히트맵(Zero-CDN), 에이전트·저장소별 토큰 점유(`Exact` vs `Est.` 구분), **헛도는 루프(`Thrash Alerts`)**를 오프라인 분석합니다.
-   - **`Ctrl+Shift+A`**로 네이티브 방패 HUD 커맨드 바를 즉시 열어 숫자(`1`~`9`) 독 항목 실행 및 `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/settings` 명령(`Tab` 자동완성)을 실행할 수 있습니다.
-   - CLI 서브커맨드: `aegis-dock.exe audit --json`, `mcp-guard --json`, `git-guard`, `gc --dry-run --json`, `ledger --days 30 --json`.
+   - **`Ctrl+Shift+A`**로 네이티브 방패 HUD 커맨드 바를 즉시 열어 숫자(`1`~`9`) 독 항목 실행 및 `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/rewind`, `/proxy`, `/settings` 명령(`Tab` 자동완성)을 실행할 수 있습니다.
+   - CLI 서브커맨드: `aegis-dock.exe audit --json`, `mcp-guard --json`, `git-guard`, `gc --dry-run --json`, `ledger --days 30 --json`, `rewind save|list|diff|restore`, `mcp-proxy --target <cmd> -- <args...>`.
+6. **`.git` 무오염 작업폴더 타임머신 (`aegis-rewind`)**
+   - 대상 저장소의 `.git` 인덱스·히스토리를 단 1바이트도 건드리지 않는 격리 SHA-256 CAS 스냅샷 엔진으로, 복원 직전 `pre-restore` 안전 스냅샷을 자동 생성하며 Hard Denylist 자격증명 무열람·NTFS 정션 미추적·경로 순회 즉시 차단을 보장합니다.
+7. **로컬 `stdio` MCP 실시간 방화벽 중계기 (`aegis-proxy`) & 공식 `winget` 매니페스트 생성기**
+   - 네트워크 소켓 `0건`(`TCP 0, UDP 0`) 로컬 `stdio` 파이프에서 민감 자격증명 경로(`-32001`), 파괴적 셸/원격 실행(`-32002`), 유료 미디어 API 호출(`-32003`)을 실행 전 차단하고 응답 평문 토큰을 `[REDACTED]`로 마스킹합니다.
+   - `scripts/generate_winget_manifests.py`로 WinGet `1.6.0` 표준 4개 매니페스트 생성 및 SHA-256·라이선스·프라이버시 정합성을 자체 검증합니다.
 
 ## 실측 메모리·경량화 벤치마크
 

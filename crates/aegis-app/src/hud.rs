@@ -196,6 +196,39 @@ impl HudWindow {
                     format!("Ledger 7d: {}", crate::hud_paint::format_ledger_bar(&self.snapshot.ledger));
                 let _ = self.redraw();
             }
+            CommandBarAction::Rewind => {
+                let target_ws = self
+                    .config
+                    .firewall
+                    .watched_repos
+                    .first()
+                    .cloned()
+                    .or_else(|| std::env::current_dir().ok());
+                if let Some(ws) = target_ws {
+                    let store = aegis_rewind::default_store_dir(&ws);
+                    match aegis_rewind::save_snapshot(&ws, &store, "hud-quick-save") {
+                        Ok(summary) => {
+                            let count = aegis_rewind::list_snapshots(&ws, &store)
+                                .map(|v| v.len())
+                                .unwrap_or(self.snapshot.rewind_snapshots + 1);
+                            self.snapshot.rewind_snapshots = count;
+                            self.snapshot.status_line = format!(
+                                "Rewind saved: {} ({} files)",
+                                summary.id, summary.file_count
+                            );
+                        }
+                        Err(err) => {
+                            self.snapshot.status_line = format!("Rewind error: {err}");
+                        }
+                    }
+                } else {
+                    self.snapshot.status_line = "Rewind: no workspace configured".into();
+                }
+                let _ = self.redraw();
+            }
+            CommandBarAction::Proxy => {
+                self.trigger(HudAction::OpenConsole);
+            }
             CommandBarAction::Settings => {
                 self.trigger(HudAction::OpenConsole);
             }

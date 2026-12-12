@@ -18,6 +18,7 @@ aegis-gitguard = { path = "../aegis-gitguard" }
 aegis-gc = { path = "../aegis-gc" }
 aegis-mcp-guard = { path = "../aegis-mcp-guard" }
 aegis-ledger = { path = "../aegis-ledger" }
+aegis-rewind = { path = "../aegis-rewind" }
 serde.workspace = true
 serde_json.workspace = true
 

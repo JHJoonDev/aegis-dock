@@ -15,11 +15,24 @@ pub enum CommandBarAction {
     Gc,
     /// Refresh the local Agent Ledger summary.
     Ledger,
+    /// Save a quick Rewind snapshot for the active watched workspace.
+    Rewind,
+    /// Open MCP Proxy settings & wrapper snippet.
+    Proxy,
     /// Open the on-demand AegisDock Settings & Firewall console.
     Settings,
 }
 
-const SLASH_COMMANDS: [&str; 6] = ["/audit", "/mcp", "/arm", "/gc", "/ledger", "/settings"];
+const SLASH_COMMANDS: [&str; 8] = [
+    "/audit",
+    "/mcp",
+    "/arm",
+    "/gc",
+    "/ledger",
+    "/rewind",
+    "/proxy",
+    "/settings",
+];
 
 /// Interactive input state for the native HUD mini command bar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -125,6 +138,8 @@ pub fn parse_command(input: &str) -> Option<CommandBarAction> {
         "/arm" => Some(CommandBarAction::Arm),
         "/gc" => Some(CommandBarAction::Gc),
         "/ledger" => Some(CommandBarAction::Ledger),
+        "/rewind" => Some(CommandBarAction::Rewind),
+        "/proxy" => Some(CommandBarAction::Proxy),
         "/settings" => Some(CommandBarAction::Settings),
         _ => None,
     }
@@ -152,12 +167,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_all_six_slash_commands_case_insensitively() {
+    fn parses_all_eight_slash_commands_case_insensitively() {
         assert_eq!(parse_command("/audit"), Some(CommandBarAction::Audit));
         assert_eq!(parse_command("/MCP"), Some(CommandBarAction::Mcp));
         assert_eq!(parse_command(" /arm "), Some(CommandBarAction::Arm));
         assert_eq!(parse_command("/gc"), Some(CommandBarAction::Gc));
         assert_eq!(parse_command("/Ledger"), Some(CommandBarAction::Ledger));
+        assert_eq!(parse_command("/rewind"), Some(CommandBarAction::Rewind));
+        assert_eq!(parse_command("/PROXY"), Some(CommandBarAction::Proxy));
         assert_eq!(parse_command("/settings"), Some(CommandBarAction::Settings));
     }
 
@@ -176,6 +193,8 @@ mod tests {
         assert_eq!(autocomplete("/ar"), Some("/arm"));
         assert_eq!(autocomplete("/m"), Some("/mcp"));
         assert_eq!(autocomplete("/le"), Some("/ledger"));
+        assert_eq!(autocomplete("/r"), Some("/rewind"));
+        assert_eq!(autocomplete("/p"), Some("/proxy"));
         assert_eq!(autocomplete("/s"), Some("/settings"));
         assert_eq!(autocomplete("/g"), Some("/gc"));
     }

@@ -13,10 +13,12 @@ members = [
     "crates/aegis-gc",
     "crates/aegis-mcp-guard",
     "crates/aegis-ledger",
+    "crates/aegis-rewind",
+    "crates/aegis-proxy",
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 

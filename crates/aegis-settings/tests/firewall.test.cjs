@@ -387,3 +387,52 @@ test("fw-ledger renders inline 30d SVG heatmap, Exact/Est badges, Thrash Alerts,
   assert.doesNotMatch(html, /<script>x<\/script>/);
   assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
 });
+
+test("fw-rewind renders Rewind snapshots, Quick Save button, MCP Proxy wrapper snippet, and escapes XSS", () => {
+  const { context, globals } = makeEnv("en");
+  context.fwPayload = {
+    kind: "firewall",
+    data: {
+      audit: null,
+      mcp: null,
+      repos: [],
+      gc: null,
+      ledger: null,
+      rewind: {
+        workspace: "demo-<script>alert(9)</script>",
+        snapshots: [
+          {
+            id: "snap-1000-0001",
+            label: "before-<b>refactor</b>",
+            file_count: 14,
+            total_bytes: 4096,
+            pre_restore: false,
+          },
+          {
+            id: "prerestore-2000-0002",
+            label: "pre-restore before snap-1000-0001",
+            file_count: 14,
+            total_bytes: 4096,
+            pre_restore: true,
+          },
+        ],
+        proxy_snippet: '{"mcpServers":{"aegis-guarded-server":{"command":"aegis-dock.exe","args":["mcp-proxy","--target","npx"]}}}',
+      },
+      notice: null,
+    },
+  };
+  vm.runInContext('window.receive(fwPayload); current = "fw-rewind"; render();', context);
+  const nav = globals.get("navigation").innerHTML;
+  assert.match(nav, /data-page="fw-rewind"/);
+  const html = globals.get("content").innerHTML;
+  assert.match(html, /id="fw-rewind-save"/);
+  assert.match(html, /id="fw-proxy-snippet"/);
+  assert.match(html, /id="fw-proxy-copy"/);
+  assert.match(html, /mcp-proxy/);
+  assert.match(html, /snap-1000-0001/);
+  assert.match(html, /pre-restore/);
+  assert.doesNotMatch(html, /<script>alert\(9\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(9\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<b>refactor<\/b>/);
+  assert.match(html, /&lt;b&gt;refactor&lt;\/b&gt;/);
+});
