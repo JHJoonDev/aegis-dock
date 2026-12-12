@@ -46216,3 +46216,11 @@ Licensed under the MIT License. See the repository root LICENSE file.
 === aegis-proxy 0.4.0 (MIT) ===
 --- LICENSE (workspace first-party crate) ---
 Licensed under the MIT License. See the repository root LICENSE file.
+
+=== aegis-timemachine 0.4.0 (MIT) ===
+--- LICENSE (workspace first-party crate) ---
+Licensed under the MIT License. See the repository root LICENSE file.
+
+=== aegis-portwatch 0.4.0 (MIT) ===
+--- LICENSE (workspace first-party crate) ---
+Licensed under the MIT License. See the repository root LICENSE file.

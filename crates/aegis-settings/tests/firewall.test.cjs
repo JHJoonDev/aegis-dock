@@ -436,3 +436,107 @@ test("fw-rewind renders Rewind snapshots, Quick Save button, MCP Proxy wrapper s
   assert.doesNotMatch(html, /<b>refactor<\/b>/);
   assert.match(html, /&lt;b&gt;refactor&lt;\/b&gt;/);
 });
+
+test("fw-timemachine renders snapshots, Safe Rollback action, pre-restore-safety badge, and escapes XSS", () => {
+  const { context, globals } = makeEnv("en");
+  context.fwPayload = {
+    kind: "firewall",
+    data: {
+      audit: null,
+      mcp: null,
+      repos: [],
+      gc: null,
+      ledger: null,
+      rewind: null,
+      timemachine: {
+        workspace: "ws-<script>xss()</script>",
+        snapshots: [
+          {
+            id: "tm-1700000000-0001",
+            label: "before-<img src=x onerror=alert(1)>",
+            file_count: 18,
+            total_bytes: 8192,
+            pre_restore: false,
+          },
+          {
+            id: "pre-1700000100-0002",
+            label: "pre-restore-safety",
+            file_count: 18,
+            total_bytes: 8192,
+            pre_restore: true,
+          },
+        ],
+      },
+      portwatch: null,
+      notice: null,
+    },
+  };
+  vm.runInContext('window.receive(fwPayload); current = "fw-timemachine"; render();', context);
+  const nav = globals.get("navigation").innerHTML;
+  assert.match(nav, /data-page="fw-timemachine"/);
+  const html = globals.get("content").innerHTML;
+  assert.match(html, /id="fw-tm-snapshot"/);
+  assert.match(html, /data-tm-restore="tm-1700000000-0001"/);
+  assert.match(html, /pre-restore-safety/);
+  assert.doesNotMatch(html, /<script>xss\(\)<\/script>/);
+  assert.match(html, /&lt;script&gt;xss\(\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<img src=x onerror=alert\(1\)>/);
+});
+
+test("fw-portwatch renders HIGH/SAFE badges, Protected lock, Terminate action, and escapes XSS", () => {
+  const { context, globals } = makeEnv("en");
+  context.fwPayload = {
+    kind: "firewall",
+    data: {
+      audit: null,
+      mcp: null,
+      repos: [],
+      gc: null,
+      ledger: null,
+      rewind: null,
+      timemachine: null,
+      portwatch: {
+        total_count: 2,
+        high_count: 1,
+        medium_count: 0,
+        safe_count: 1,
+        ports: [
+          {
+            protocol: "TCP",
+            local_addr: "0.0.0.0",
+            port: 3000,
+            pid: 4242,
+            process_name: "node-<script>pwn()</script>.exe",
+            memory_kb: 48120,
+            risk: "high",
+            protected: false,
+            reason: "Wildcard 0.0.0.0 exposure on dev server",
+          },
+          {
+            protocol: "TCP",
+            local_addr: "127.0.0.1",
+            port: 5173,
+            pid: 4,
+            process_name: "svchost.exe",
+            memory_kb: 12000,
+            risk: "safe",
+            protected: true,
+            reason: "Loopback-isolated local listener",
+          },
+        ],
+      },
+      notice: null,
+    },
+  };
+  vm.runInContext('window.receive(fwPayload); current = "fw-portwatch"; render();', context);
+  const nav = globals.get("navigation").innerHTML;
+  assert.match(nav, /data-page="fw-portwatch"/);
+  const html = globals.get("content").innerHTML;
+  assert.match(html, /class="fw-badge high">HIGH<\/span>/);
+  assert.match(html, /class="fw-badge ok">SAFE<\/span>/);
+  assert.match(html, /PROTECTED/);
+  assert.match(html, /data-portwatch-kill="4242"/);
+  assert.match(html, /title="ERR_PROTECTED_PROCESS"/);
+  assert.doesNotMatch(html, /<script>pwn\(\)<\/script>/);
+  assert.match(html, /&lt;script&gt;pwn\(\)&lt;\/script&gt;/);
+});

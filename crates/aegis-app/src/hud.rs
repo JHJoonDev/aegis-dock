@@ -232,6 +232,34 @@ impl HudWindow {
             CommandBarAction::Settings => {
                 self.trigger(HudAction::OpenConsole);
             }
+            CommandBarAction::Snap => {
+                let target_ws = self
+                    .config
+                    .firewall
+                    .watched_repos
+                    .first()
+                    .cloned()
+                    .or_else(|| std::env::current_dir().ok());
+                if let Some(ws) = target_ws {
+                    match aegis_timemachine::create_snapshot(&ws, None, "hud-quick-snap", None) {
+                        Ok(snap) => {
+                            self.snapshot.status_line = format!(
+                                "TimeMachine saved: {} ({} files)",
+                                snap.id, snap.file_count
+                            );
+                        }
+                        Err(err) => {
+                            self.snapshot.status_line = format!("TimeMachine error: {err}");
+                        }
+                    }
+                } else {
+                    self.snapshot.status_line = "TimeMachine: no workspace configured".into();
+                }
+                let _ = self.redraw();
+            }
+            CommandBarAction::Rollback => {
+                self.trigger(HudAction::OpenConsole);
+            }
         }
     }
 

@@ -19,6 +19,8 @@ aegis-gc = { path = "../aegis-gc" }
 aegis-mcp-guard = { path = "../aegis-mcp-guard" }
 aegis-ledger = { path = "../aegis-ledger" }
 aegis-rewind = { path = "../aegis-rewind" }
+aegis-timemachine = { path = "../aegis-timemachine" }
+aegis-portwatch = { path = "../aegis-portwatch" }
 serde.workspace = true
 serde_json.workspace = true
 

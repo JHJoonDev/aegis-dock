@@ -556,7 +556,7 @@ pub unsafe fn render_with_command_bar(
     fill_rounded(&mut pix, cmd_inner, 5.0 * s, Color::from_rgba8(15, 18, 23, 255));
     if let Some(bar) = command_bar.filter(|c| c.active || !c.input.is_empty()) {
         let prompt = if bar.input.is_empty() {
-            "> Type 1-9 or /audit /mcp /arm /gc /ledger /settings".to_owned()
+            "> Type 1-9 or /audit /mcp /snap /rollback /gc /settings".to_owned()
         } else {
             format!("> {}_", bar.input)
         };
@@ -590,7 +590,7 @@ pub unsafe fn render_with_command_bar(
     } else {
         draw_text(
             &mut pix,
-            "> Ctrl+Shift+A · 1-9 launch · /audit /mcp /arm /gc /ledger",
+            "> Ctrl+Shift+A · 1-9 · /audit /mcp /snap /rollback /gc",
             10.0,
             rect_rel(p, 22.0, 58.0, 336.0, 20.0, s),
             text_muted,

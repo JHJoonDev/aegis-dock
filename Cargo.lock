@@ -20,9 +20,11 @@ dependencies = [
  "aegis-gitguard",
  "aegis-ledger",
  "aegis-mcp-guard",
+ "aegis-portwatch",
  "aegis-proxy",
  "aegis-rewind",
  "aegis-themes",
+ "aegis-timemachine",
  "aegis-win",
  "image",
  "serde_json",
@@ -102,6 +104,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-portwatch"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "aegis-proxy"
 version = "0.4.0"
 dependencies = [
@@ -130,8 +140,10 @@ dependencies = [
  "aegis-gitguard",
  "aegis-ledger",
  "aegis-mcp-guard",
+ "aegis-portwatch",
  "aegis-rewind",
  "aegis-themes",
+ "aegis-timemachine",
  "base64 0.22.1",
  "serde",
  "serde_json",
@@ -150,6 +162,15 @@ dependencies = [
  "aegis-core",
  "serde",
  "toml 0.8.2",
+]
+
+[[package]]
+name = "aegis-timemachine"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

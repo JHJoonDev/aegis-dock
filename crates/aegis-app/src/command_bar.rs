@@ -21,9 +21,13 @@ pub enum CommandBarAction {
     Proxy,
     /// Open the on-demand AegisDock Settings & Firewall console.
     Settings,
+    /// Capture a quick TimeMachine snapshot for the active watched workspace.
+    Snap,
+    /// Open the TimeMachine rollback console / status.
+    Rollback,
 }
 
-const SLASH_COMMANDS: [&str; 8] = [
+const SLASH_COMMANDS: [&str; 10] = [
     "/audit",
     "/mcp",
     "/arm",
@@ -32,6 +36,8 @@ const SLASH_COMMANDS: [&str; 8] = [
     "/rewind",
     "/proxy",
     "/settings",
+    "/snap",
+    "/rollback",
 ];
 
 /// Interactive input state for the native HUD mini command bar.
@@ -141,6 +147,8 @@ pub fn parse_command(input: &str) -> Option<CommandBarAction> {
         "/rewind" => Some(CommandBarAction::Rewind),
         "/proxy" => Some(CommandBarAction::Proxy),
         "/settings" => Some(CommandBarAction::Settings),
+        "/snap" => Some(CommandBarAction::Snap),
+        "/rollback" => Some(CommandBarAction::Rollback),
         _ => None,
     }
 }
@@ -176,6 +184,8 @@ mod tests {
         assert_eq!(parse_command("/rewind"), Some(CommandBarAction::Rewind));
         assert_eq!(parse_command("/PROXY"), Some(CommandBarAction::Proxy));
         assert_eq!(parse_command("/settings"), Some(CommandBarAction::Settings));
+        assert_eq!(parse_command("/snap"), Some(CommandBarAction::Snap));
+        assert_eq!(parse_command("/ROLLBACK"), Some(CommandBarAction::Rollback));
     }
 
     #[test]
@@ -196,6 +206,8 @@ mod tests {
         assert_eq!(autocomplete("/r"), Some("/rewind"));
         assert_eq!(autocomplete("/p"), Some("/proxy"));
         assert_eq!(autocomplete("/s"), Some("/settings"));
+        assert_eq!(autocomplete("/sn"), Some("/snap"));
+        assert_eq!(autocomplete("/ro"), Some("/rollback"));
         assert_eq!(autocomplete("/g"), Some("/gc"));
     }
 

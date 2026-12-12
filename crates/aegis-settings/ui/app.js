@@ -112,6 +112,22 @@ const pages = [
     ".git 무오염 SHA-256 타임머신 스냅샷 현황 및 로컬 stdio MCP 방화벽 래퍼 설정 스니펫을 관리합니다.",
     "Manage .git-untouched SHA-256 Rewind snapshots and copy local stdio MCP Proxy wrapper configuration.",
   ],
+  [
+    "fw-timemachine",
+    "◷",
+    "타임머신 금고",
+    "TimeMachine",
+    "워킹트리 SHA-256 초경량 스냅샷(8MiB/64MiB 상한·시크릿 제외) 및 pre-restore-safety 자동 백업 1초 롤백을 관리합니다.",
+    "Lightweight SHA-256 working-tree snapshots (Hard Denylist excluded) with automatic pre-restore-safety rollback.",
+  ],
+  [
+    "fw-portwatch",
+    "◎",
+    "포트 레이더",
+    "PortWatch Radar",
+    "Win32 커널 테이블로 0.0.0.0/:: 외부 노출 개발 서버·좀비 포트를 실시간 감시하고 보호 목록 외 프로세스만 안전 종료합니다.",
+    "Live Win32 listening port radar flagging 0.0.0.0/:: exposures with Protected Process Allowlist termination guard.",
+  ],
 ];
 const dockPageIds = new Set([
   "general",
@@ -127,6 +143,8 @@ let firewallState = {
   audit: null,
   mcp: null,
   rewind: null,
+  timemachine: null,
+  portwatch: null,
   repos: [],
   gc: null,
   ledger: null,
@@ -1090,6 +1108,65 @@ function renderFirewallRewind() {
     )
   );
 }
+function renderFirewallTimeMachine() {
+  const tm = firewallState.timemachine || {
+    workspace: "workspace",
+    snapshots: [],
+  };
+  const snaps = tm.snapshots || [];
+  const rows = snaps
+    .slice(0, 20)
+    .map(
+      (s) =>
+        `<tr><td class="fw-mono">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore-safety</span>` : ""}</td><td class="fw-mono">${esc(s.file_count ?? 0)}</td><td class="fw-mono">${formatBytes(s.total_bytes ?? 0)}</td><td><button type="button" class="button" data-tm-restore="${esc(s.id)}">${t("안전 롤백", "Safe Rollback")}</button></td></tr>`,
+    )
+    .join("");
+  return section(
+    "TimeMachine 워킹트리 스냅샷 & 1초 롤백",
+    "TimeMachine Working-Tree Snapshots & 1-Second Rollback",
+    `<div class="fw-banner"><span class="fw-badge ok">CAS · 8MiB/64MiB</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(tm.workspace || "workspace")}</strong> · ${snaps.length} ${t("스냅샷", "snapshot(s)")} · ${t("롤백 시 pre-restore-safety 자동 백업", "Auto pre-restore-safety backup on rollback")}</span></div>` +
+      `<div class="button-row" style="padding:10px 0"><button type="button" class="button primary" id="fw-tm-snapshot">${t("지금 타임머신 스냅샷 생성", "Create TimeMachine Snapshot")}</button><button type="button" class="button" id="fw-refresh">${t("새로고침", "Refresh")}</button></div>` +
+      `<table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="empty">${t("저장된 TimeMachine 스냅샷이 없습니다.", "No TimeMachine snapshots saved yet.")}</td></tr>`}</tbody></table>`,
+    `${snaps.length} snap(s)`,
+  );
+}
+function renderFirewallPortWatch() {
+  const pw = firewallState.portwatch || {
+    total_count: 0,
+    high_count: 0,
+    medium_count: 0,
+    safe_count: 0,
+    ports: [],
+  };
+  const ports = pw.ports || [];
+  const rows = ports
+    .slice(0, 60)
+    .map((p) => {
+      const risk = String(p.risk || "safe").toLowerCase();
+      const badge =
+        risk === "high"
+          ? `<span class="fw-badge high">HIGH</span>`
+          : risk === "medium"
+            ? `<span class="fw-badge med">MED</span>`
+            : `<span class="fw-badge ok">SAFE</span>`;
+      const prot = p.protected
+        ? ` <span class="fw-badge info">PROTECTED</span>`
+        : "";
+      const action = p.protected
+        ? `<button type="button" class="button" disabled title="ERR_PROTECTED_PROCESS">${t("보호됨", "Protected")}</button>`
+        : `<button type="button" class="button" data-portwatch-kill="${esc(p.pid)}">${t("안전 종료", "Terminate")}</button>`;
+      return `<tr><td>${badge}</td><td class="fw-mono">${esc(p.protocol || "TCP")}</td><td class="fw-mono">${esc(p.local_addr || "")}:${esc(p.port ?? 0)}</td><td class="fw-mono">${esc(p.pid ?? 0)}</td><td>${esc(p.process_name || "")}${prot}</td><td class="fw-mono">${esc(p.memory_kb ?? 0)} KB</td><td>${action}</td></tr>`;
+    })
+    .join("");
+  return section(
+    "PortWatch 로컬 리스닝 포트 & 좀비 서버 레이더",
+    "PortWatch Local Listening Port & Zombie Server Radar",
+    `<div class="fw-banner"><span class="fw-badge ${pw.high_count ? "high" : "ok"}">${pw.high_count || 0} HIGH</span><span>${t("전체", "Total")}: ${pw.total_count || 0} · MED: ${pw.medium_count || 0} · SAFE: ${pw.safe_count || 0} · ${t("소켓 오픈 0건 · 보호 프로세스 종료 하드 차단(ERR_PROTECTED_PROCESS)", "Zero sockets opened · Protected processes hard-blocked (ERR_PROTECTED_PROCESS)")}</span></div>` +
+      `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-refresh">${t("포트 재스캔", "Rescan Ports")}</button></div>` +
+      `<table class="fw-table"><thead><tr><th>${t("위험도", "Risk")}</th><th>${t("프로토콜", "Proto")}</th><th>${t("바인딩 주소", "Local Bind")}</th><th>PID</th><th>${t("프로세스", "Process")}</th><th>${t("메모리", "Memory")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="empty">${t("감지된 리스닝 포트가 없습니다.", "No listening ports detected.")}</td></tr>`}</tbody></table>`,
+    `${pw.total_count || 0} port(s)`,
+  );
+}
 function render() {
   const info = pages.find((p) => p[0] === current) || pages[0];
   document.documentElement.lang = language();
@@ -1147,6 +1224,8 @@ function render() {
     "fw-gc": renderFirewallGc,
     "fw-ledger": renderFirewallLedger,
     "fw-rewind": renderFirewallRewind,
+    "fw-timemachine": renderFirewallTimeMachine,
+    "fw-portwatch": renderFirewallPortWatch,
   }[current]();
   bind();
   updateHotkeyControl();
@@ -1459,6 +1538,31 @@ function bind() {
       }
       toast(t("MCP Proxy 스니펫을 복사했습니다.", "MCP Proxy snippet copied."));
     };
+  if ($("fw-tm-snapshot"))
+    $("fw-tm-snapshot").onclick = () =>
+      send({
+        kind: "firewall_timemachine_snapshot",
+        workspace: null,
+        label: "console-snapshot",
+      });
+  document.querySelectorAll("[data-tm-restore]").forEach((btn) => {
+    btn.onclick = () =>
+      send({
+        kind: "firewall_timemachine_restore",
+        workspace: null,
+        snapshot_id: btn.dataset.tmRestore,
+        rel_paths: null,
+        dry_run: false,
+      });
+  });
+  document.querySelectorAll("[data-portwatch-kill]").forEach((btn) => {
+    btn.onclick = () => {
+      const pid = Number(btn.dataset.portwatchKill);
+      if (Number.isInteger(pid) && pid > 0) {
+        send({ kind: "firewall_portwatch_kill", pid });
+      }
+    };
+  });
 }
 function rgba(color, opacity = 1) {
   color = Number(color) >>> 0;
@@ -1620,6 +1724,8 @@ window.receive = (payload) => {
     firewallState.gc = payload.data.gc;
     firewallState.ledger = payload.data.ledger || null;
     firewallState.rewind = payload.data.rewind || null;
+    firewallState.timemachine = payload.data.timemachine || null;
+    firewallState.portwatch = payload.data.portwatch || null;
     firewallState.notice = payload.data.notice || null;
     if (firewallState.notice) toast(firewallState.notice);
     if (current.startsWith("fw-")) render();

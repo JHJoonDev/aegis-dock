@@ -57,13 +57,17 @@
    - **Dry-Run Default + Windows Recycle Bin Priority**: Always previews reclaimable bytes first; moves eligible Stage 1 caches (and opt-in 30-day stale Stage 2 build folders) to the Recycle Bin by default.
 5. **Built-In Multi-Agent Ledger (`aegis-ledger`)**:
    - Read-only local session analytics with an inline 30-day SVG heatmap (zero CDN), per-agent & per-repo token breakdown (`Exact` vs `Est.` badges), and spin-loop / edit-oscillation **Thrash Alerts**.
-   - Native **`Ctrl+Shift+A` Keyboard Command Bar** in the Shield HUD (`1`–`9` launch dock items, `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/rewind`, `/proxy`, `/settings` with `Tab` autocomplete).
+   - Native **`Ctrl+Shift+A` Keyboard Command Bar** in the Shield HUD (`1`–`9` launch dock items, `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/rewind`, `/proxy`, `/snap`, `/rollback`, `/settings` with `Tab` autocomplete).
 6. **`.git`-Untouched Working-Tree Time Machine (`aegis-rewind`)**:
    - SHA-256 content-addressed local snapshot store (`%LOCALAPPDATA%\AegisDock\rewind\<workspace-hash>\`) that never modifies `.git` objects, index, or history.
    - Automatic `pre-restore` safety snapshot before every rollback, strict Hard Denylist zero-read exclusion, NTFS Junction/symlink non-traversal, and fail-closed path traversal rejection (`aegis-dock.exe rewind save|list|diff|restore`).
 7. **Local `stdio` MCP Real-Time Firewall Proxy (`aegis-proxy`) & Official `winget` Manifest Generator**:
    - Zero-socket (`TCP 0, UDP 0`) JSON-RPC 2.0 `stdio` relay (`aegis-dock.exe mcp-proxy --target <cmd> -- <args...>`) blocking Hard Denylist credential paths (`-32001`), destructive shell/remote execution (`-32002`), and forbidden paid media API calls (`-32003`), while redacting plaintext response tokens (`[REDACTED]`).
    - Deterministic WinGet `1.6.0` 4-file manifest generator & verifier (`scripts/generate_winget_manifests.py`).
+8. **Lightweight Working-Tree TimeMachine Vault (`aegis-timemachine`)**:
+   - SHA-256 content-addressed snapshot store (`%LOCALAPPDATA%\AegisDock\timemachine\<repo-hash>\`) with `8 MiB` per-file / `64 MiB` per-snapshot caps, Hard Denylist zero-read exclusion, model-weight exclusion, retention pruning + orphan blob GC, selective file restore (`--path`), and automatic `pre-restore-safety` backup before atomic rollback (`aegis-dock.exe timemachine snapshot|list|diff|restore`).
+9. **Pure Win32 Local Listening Port & Zombie Server Radar (`aegis-portwatch`)**:
+   - Zero-socket, zero-subprocess Win32 IP Helper API (`GetExtendedTcpTable` / `GetExtendedUdpTable`) scanner flagging `0.0.0.0`/`::` exposed dev servers and DB ports as `HIGH` while isolating `127.0.0.1`/`::1` as `SAFE`, with Protected Process Allowlist hard-blocking (`ERR_PROTECTED_PROCESS`) before any termination (`aegis-dock.exe portwatch [--json] [--kill <pid>]`).
 
 ## Measured Memory & Footprint Benchmark
 

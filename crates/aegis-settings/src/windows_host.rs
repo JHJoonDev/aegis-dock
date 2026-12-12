@@ -142,7 +142,7 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
         .first()
         .cloned()
         .or_else(|| std::env::current_dir().ok());
-    let (rewind_ws_name, rewind_snapshots) = match rewind_ws {
+    let (rewind_ws_name, rewind_snapshots, tm_snapshots) = match rewind_ws {
         Some(ref ws) => {
             let name = ws
                 .file_name()
@@ -151,10 +151,12 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
                 .to_owned();
             let store = aegis_rewind::default_store_dir(ws);
             let snaps = aegis_rewind::list_snapshots(ws, &store).unwrap_or_default();
-            (name, snaps)
+            let tm_snaps = aegis_timemachine::list_snapshots(ws, None).unwrap_or_default();
+            (name, snaps, tm_snaps)
         }
-        None => ("workspace".to_owned(), Vec::new()),
+        None => ("workspace".to_owned(), Vec::new(), Vec::new()),
     };
+    let portwatch = aegis_portwatch::scan_listening_ports();
     let proxy_snippet = serde_json::to_string_pretty(&json!({
         "mcpServers": {
             "aegis-guarded-server": {
@@ -184,6 +186,11 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
                 "snapshots": rewind_snapshots,
                 "proxy_snippet": proxy_snippet,
             },
+            "timemachine": {
+                "workspace": rewind_ws_name,
+                "snapshots": tm_snapshots,
+            },
+            "portwatch": portwatch,
             "notice": notice,
         }
     })
@@ -547,6 +554,64 @@ pub fn run() -> Result<(), String> {
                                 "Rewind snapshot saved: {} ({} files, {} bytes).",
                                 summary.id, summary.file_count, summary.total_bytes
                             );
+                            emit(&webview, firewall_snapshot(&state, false, Some(msg)));
+                        }
+                        Message::FirewallTimemachineSnapshot { workspace, label } => {
+                            let target_ws = workspace
+                                .filter(|p| is_watched_repo(&state.config.firewall.watched_repos, p))
+                                .or_else(|| state.config.firewall.watched_repos.first().cloned())
+                                .or_else(|| std::env::current_dir().ok())
+                                .ok_or_else(|| "No workspace available for TimeMachine snapshot.".to_owned())?;
+                            let lbl = label.unwrap_or_else(|| "console-snapshot".to_owned());
+                            let snap = aegis_timemachine::create_snapshot(&target_ws, None, &lbl, None)
+                                .map_err(|e| e.to_string())?;
+                            let msg = format!(
+                                "TimeMachine snapshot created: {} ({} files, {} bytes).",
+                                snap.id, snap.file_count, snap.total_bytes
+                            );
+                            emit(&webview, firewall_snapshot(&state, false, Some(msg)));
+                        }
+                        Message::FirewallTimemachineRestore {
+                            workspace,
+                            snapshot_id,
+                            rel_paths,
+                            dry_run,
+                        } => {
+                            let target_ws = workspace
+                                .filter(|p| is_watched_repo(&state.config.firewall.watched_repos, p))
+                                .or_else(|| state.config.firewall.watched_repos.first().cloned())
+                                .or_else(|| std::env::current_dir().ok())
+                                .ok_or_else(|| "No workspace available for TimeMachine restore.".to_owned())?;
+                            let report = aegis_timemachine::restore_snapshot(
+                                &target_ws,
+                                None,
+                                &snapshot_id,
+                                rel_paths.as_deref(),
+                                dry_run,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            let safety_note = report
+                                .pre_restore_snapshot
+                                .as_ref()
+                                .map(|s| format!(" (pre-restore-safety: {})", s.id))
+                                .unwrap_or_default();
+                            let msg = format!(
+                                "TimeMachine restored {}: {} restored, {} unchanged{}.",
+                                report.snapshot_id,
+                                report.restored_files,
+                                report.unchanged_files,
+                                safety_note
+                            );
+                            emit(&webview, firewall_snapshot(&state, false, Some(msg)));
+                        }
+                        Message::FirewallPortwatchKill { pid } => {
+                            let msg = match aegis_portwatch::terminate_pid(pid) {
+                                Ok(res) => format!(
+                                    "Terminated {} (PID {}).",
+                                    res.process_name, res.pid
+                                ),
+                                Err(err) => err,
+                            };
                             emit(&webview, firewall_snapshot(&state, false, Some(msg)));
                         }
                         Message::CheckHotkey { value, request_id } => {

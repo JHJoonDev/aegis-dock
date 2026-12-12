@@ -21,6 +21,8 @@ aegis-mcp-guard = { path = "../aegis-mcp-guard" }
 aegis-ledger = { path = "../aegis-ledger" }
 aegis-rewind = { path = "../aegis-rewind" }
 aegis-proxy = { path = "../aegis-proxy" }
+aegis-timemachine = { path = "../aegis-timemachine" }
+aegis-portwatch = { path = "../aegis-portwatch" }
 serde_json.workspace = true
 toml.workspace = true
 tiny-skia = "0.11"

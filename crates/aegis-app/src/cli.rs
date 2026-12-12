@@ -1,4 +1,4 @@
-//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`, `mcp-guard`, `ledger`, `rewind`, `mcp-proxy`).
+//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`, `mcp-guard`, `ledger`, `rewind`, `mcp-proxy`, `timemachine`, `portwatch`).
 
 use aegis_core::config::DockConfig;
 use std::collections::BTreeSet;
@@ -12,7 +12,15 @@ pub fn try_run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
     if !matches!(
         first,
-        "audit" | "git-guard" | "gc" | "mcp-guard" | "ledger" | "rewind" | "mcp-proxy"
+        "audit"
+            | "git-guard"
+            | "gc"
+            | "mcp-guard"
+            | "ledger"
+            | "rewind"
+            | "mcp-proxy"
+            | "timemachine"
+            | "portwatch"
     ) {
         return None;
     }
@@ -31,6 +39,8 @@ pub fn try_run(args: &[OsString]) -> Option<i32> {
         "ledger" => run_ledger(&args[1..]),
         "rewind" => run_rewind(&args[1..]),
         "mcp-proxy" => run_mcp_proxy(&args[1..]),
+        "timemachine" => run_timemachine(&args[1..]),
+        "portwatch" => run_portwatch(&args[1..]),
         _ => unreachable!(),
     };
     Some(code)
@@ -663,4 +673,306 @@ fn run_mcp_proxy(args: &[OsString]) -> i32 {
             2
         }
     }
+}
+
+fn run_timemachine(args: &[OsString]) -> i32 {
+    let Some(sub) = args.first().and_then(|s| s.to_str()) else {
+        eprintln!("aegis-dock timemachine: specify subcommand (snapshot | list | diff | restore)");
+        return 2;
+    };
+    if matches!(sub, "--help" | "-h") {
+        println!("aegis-dock timemachine <snapshot|list|diff|restore> [--workspace DIR] [--label TEXT] [--id SNAP_ID] [--path REL]... [--dry-run] [--store DIR] [--json]");
+        return 0;
+    }
+
+    let mut workspace = PathBuf::from(".");
+    let mut store: Option<PathBuf> = None;
+    let mut label = String::from("manual");
+    let mut snap_id: Option<String> = None;
+    let mut rel_paths: Vec<String> = Vec::new();
+    let mut dry_run = false;
+    let mut json = false;
+
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--workspace") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock timemachine: --workspace requires a path");
+                    return 2;
+                };
+                workspace = PathBuf::from(v);
+            }
+            Some("--store") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock timemachine: --store requires a path");
+                    return 2;
+                };
+                store = Some(PathBuf::from(v));
+            }
+            Some("--label") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock timemachine: --label requires a value");
+                    return 2;
+                };
+                label = v.to_string_lossy().into_owned();
+            }
+            Some("--id") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock timemachine: --id requires a snapshot ID");
+                    return 2;
+                };
+                snap_id = Some(v.to_string_lossy().into_owned());
+            }
+            Some("--path") => {
+                let Some(v) = iter.next() else {
+                    eprintln!("aegis-dock timemachine: --path requires a relative path");
+                    return 2;
+                };
+                rel_paths.push(v.to_string_lossy().into_owned());
+            }
+            Some("--dry-run") => dry_run = true,
+            Some("--json") => json = true,
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock timemachine <snapshot|list|diff|restore> [--workspace DIR] [--label TEXT] [--id SNAP_ID] [--path REL]... [--dry-run] [--store DIR] [--json]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock timemachine: unknown argument");
+                return 2;
+            }
+        }
+    }
+
+    match sub {
+        "snapshot" => match aegis_timemachine::create_snapshot(
+            &workspace,
+            store.as_deref(),
+            &label,
+            None,
+        ) {
+            Ok(snap) => {
+                if json {
+                    if let Ok(out) = serde_json::to_string_pretty(&snap) {
+                        println!("{out}");
+                    }
+                } else {
+                    println!(
+                        "AegisDock TimeMachine Snapshot: {} | files={} bytes={} skipped_denylist={} skipped_weights={} skipped_oversized={} pruned={} label={}",
+                        snap.id,
+                        snap.file_count,
+                        snap.total_bytes,
+                        snap.skipped_denylist,
+                        snap.skipped_model_weights,
+                        snap.skipped_oversized,
+                        snap.pruned_snapshots,
+                        snap.label
+                    );
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("aegis-dock timemachine snapshot: {err}");
+                2
+            }
+        },
+        "list" => match aegis_timemachine::list_snapshots(&workspace, store.as_deref()) {
+            Ok(items) => {
+                if json {
+                    if let Ok(out) = serde_json::to_string_pretty(&items) {
+                        println!("{out}");
+                    }
+                } else {
+                    println!("AegisDock TimeMachine Snapshots ({}):", items.len());
+                    for s in &items {
+                        println!(
+                            "  {} | files={} bytes={} pre_restore={} | {}",
+                            s.id, s.file_count, s.total_bytes, s.pre_restore, s.label
+                        );
+                    }
+                }
+                0
+            }
+            Err(err) => {
+                eprintln!("aegis-dock timemachine list: {err}");
+                2
+            }
+        },
+        "diff" => {
+            let Some(id) = snap_id else {
+                eprintln!("aegis-dock timemachine diff: --id is required");
+                return 2;
+            };
+            match aegis_timemachine::diff_snapshot(&workspace, store.as_deref(), &id) {
+                Ok(diff) => {
+                    if json {
+                        if let Ok(out) = serde_json::to_string_pretty(&diff) {
+                            println!("{out}");
+                        }
+                    } else {
+                        println!(
+                            "AegisDock TimeMachine Diff ({}): modified={} deleted={} added={}",
+                            diff.snapshot_id,
+                            diff.modified.len(),
+                            diff.deleted.len(),
+                            diff.added.len()
+                        );
+                        for d in &diff.modified {
+                            println!("  ~ {} ({:+} bytes)", d.path, d.delta_bytes);
+                        }
+                        for d in &diff.deleted {
+                            println!("  - {} (-{} bytes)", d.path, d.old_bytes);
+                        }
+                        for d in &diff.added {
+                            println!("  + {} (+{} bytes)", d.path, d.new_bytes);
+                        }
+                    }
+                    0
+                }
+                Err(err) => {
+                    eprintln!("aegis-dock timemachine diff: {err}");
+                    2
+                }
+            }
+        }
+        "restore" => {
+            let Some(id) = snap_id else {
+                eprintln!("aegis-dock timemachine restore: --id is required");
+                return 2;
+            };
+            let opt_paths = (!rel_paths.is_empty()).then_some(rel_paths.as_slice());
+            match aegis_timemachine::restore_snapshot(
+                &workspace,
+                store.as_deref(),
+                &id,
+                opt_paths,
+                dry_run,
+            ) {
+                Ok(report) => {
+                    if json {
+                        if let Ok(out) = serde_json::to_string_pretty(&report) {
+                            println!("{out}");
+                        }
+                    } else {
+                        println!(
+                            "AegisDock TimeMachine Restore ({}, dry_run={}, selective={}): restored={} removed={} unchanged={} skipped_reparse={}",
+                            report.snapshot_id,
+                            report.dry_run,
+                            report.selective,
+                            report.restored_files,
+                            report.removed_files,
+                            report.unchanged_files,
+                            report.skipped_reparse
+                        );
+                        if let Some(pre) = &report.pre_restore_snapshot {
+                            println!("  pre-restore-safety snapshot: {}", pre.id);
+                        }
+                    }
+                    0
+                }
+                Err(err) => {
+                    eprintln!("aegis-dock timemachine restore: {err}");
+                    2
+                }
+            }
+        }
+        _ => {
+            eprintln!("aegis-dock timemachine: unknown subcommand '{sub}'");
+            2
+        }
+    }
+}
+
+fn run_portwatch(args: &[OsString]) -> i32 {
+    let mut json = false;
+    let mut kill_pid: Option<u32> = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--json") => json = true,
+            Some("--kill") => {
+                let Some(val) = iter
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<u32>().ok())
+                else {
+                    eprintln!("aegis-dock portwatch: --kill requires a valid numeric PID");
+                    return 2;
+                };
+                kill_pid = Some(val);
+            }
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock portwatch [--json] [--kill PID]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock portwatch: unknown argument");
+                return 2;
+            }
+        }
+    }
+
+    if let Some(pid) = kill_pid {
+        return match aegis_portwatch::terminate_pid(pid) {
+            Ok(res) => {
+                if json {
+                    if let Ok(out) = serde_json::to_string_pretty(&res) {
+                        println!("{out}");
+                    }
+                } else {
+                    println!(
+                        "AegisDock PortWatch: terminated {} (PID {})",
+                        res.process_name, res.pid
+                    );
+                }
+                0
+            }
+            Err(err) => {
+                if json {
+                    let payload = serde_json::json!({
+                        "pid": pid,
+                        "status": "blocked",
+                        "error": err,
+                    });
+                    if let Ok(out) = serde_json::to_string_pretty(&payload) {
+                        println!("{out}");
+                    }
+                } else {
+                    eprintln!("aegis-dock portwatch: {err}");
+                }
+                1
+            }
+        };
+    }
+
+    let report = aegis_portwatch::scan_listening_ports();
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(out) => println!("{out}"),
+            Err(err) => {
+                eprintln!("aegis-dock portwatch: {err}");
+                return 2;
+            }
+        }
+        return 0;
+    }
+    println!(
+        "AegisDock PortWatch: total={} high={} medium={} safe={}",
+        report.total_count, report.high_count, report.medium_count, report.safe_count
+    );
+    for p in &report.ports {
+        println!(
+            "[{:?}] {:3} {:>22}:{:<5} pid={:<6} {:20} {:>6}KB {}{}",
+            p.risk,
+            p.protocol,
+            p.local_addr,
+            p.port,
+            p.pid,
+            p.process_name,
+            p.memory_kb,
+            if p.protected { "[PROTECTED] " } else { "" },
+            p.reason
+        );
+    }
+    0
 }

@@ -109,6 +109,22 @@ pub enum Message {
         workspace: Option<PathBuf>,
         label: Option<String>,
     },
+    /// Create a TimeMachine snapshot for the active watched workspace.
+    FirewallTimemachineSnapshot {
+        workspace: Option<PathBuf>,
+        label: Option<String>,
+    },
+    /// Safely restore a TimeMachine snapshot (auto-captures `pre-restore-safety` first).
+    FirewallTimemachineRestore {
+        workspace: Option<PathBuf>,
+        snapshot_id: String,
+        #[serde(default)]
+        rel_paths: Option<Vec<String>>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    /// Safely terminate an unprotected listening process by PID (blocks Protected Process Allowlist).
+    FirewallPortwatchKill { pid: u32 },
 }
 
 /// Result the native host uses to update the document or schedule a save.
@@ -365,7 +381,10 @@ impl SettingsState {
             | Message::FirewallScanRepo { .. }
             | Message::FirewallGcPreview { .. }
             | Message::FirewallGcApply { .. }
-            | Message::FirewallRewindSave { .. } => return Ok(Outcome::Native),
+            | Message::FirewallRewindSave { .. }
+            | Message::FirewallTimemachineSnapshot { .. }
+            | Message::FirewallTimemachineRestore { .. }
+            | Message::FirewallPortwatchKill { .. } => return Ok(Outcome::Native),
         }
         self.dirty_since = Some(Instant::now());
         self.pending.push(change);

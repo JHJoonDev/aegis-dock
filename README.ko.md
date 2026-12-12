@@ -50,13 +50,17 @@
    - 기본 **Dry-Run 미리보기**와 **Windows 휴지통 우선 이동**으로 안전하게 공간을 회수합니다.
 5. **내장 에이전트 원장 (`aegis-ledger`) & `Ctrl+Shift+A` 네이티브 커맨드 바**
    - 30일 인라인 SVG 활동 히트맵(Zero-CDN), 에이전트·저장소별 토큰 점유(`Exact` vs `Est.` 구분), **헛도는 루프(`Thrash Alerts`)**를 오프라인 분석합니다.
-   - **`Ctrl+Shift+A`**로 네이티브 방패 HUD 커맨드 바를 즉시 열어 숫자(`1`~`9`) 독 항목 실행 및 `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/rewind`, `/proxy`, `/settings` 명령(`Tab` 자동완성)을 실행할 수 있습니다.
-   - CLI 서브커맨드: `aegis-dock.exe audit --json`, `mcp-guard --json`, `git-guard`, `gc --dry-run --json`, `ledger --days 30 --json`, `rewind save|list|diff|restore`, `mcp-proxy --target <cmd> -- <args...>`.
+   - **`Ctrl+Shift+A`**로 네이티브 방패 HUD 커맨드 바를 즉시 열어 숫자(`1`~`9`) 독 항목 실행 및 `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/rewind`, `/proxy`, `/snap`, `/rollback`, `/settings` 명령(`Tab` 자동완성)을 실행할 수 있습니다.
+   - CLI 서브커맨드: `aegis-dock.exe audit --json`, `mcp-guard --json`, `git-guard`, `gc --dry-run --json`, `ledger --days 30 --json`, `rewind save|list|diff|restore`, `mcp-proxy --target <cmd> -- <args...>`, `timemachine snapshot|list|diff|restore`, `portwatch [--json] [--kill <pid>]`.
 6. **`.git` 무오염 작업폴더 타임머신 (`aegis-rewind`)**
    - 대상 저장소의 `.git` 인덱스·히스토리를 단 1바이트도 건드리지 않는 격리 SHA-256 CAS 스냅샷 엔진으로, 복원 직전 `pre-restore` 안전 스냅샷을 자동 생성하며 Hard Denylist 자격증명 무열람·NTFS 정션 미추적·경로 순회 즉시 차단을 보장합니다.
 7. **로컬 `stdio` MCP 실시간 방화벽 중계기 (`aegis-proxy`) & 공식 `winget` 매니페스트 생성기**
    - 네트워크 소켓 `0건`(`TCP 0, UDP 0`) 로컬 `stdio` 파이프에서 민감 자격증명 경로(`-32001`), 파괴적 셸/원격 실행(`-32002`), 유료 미디어 API 호출(`-32003`)을 실행 전 차단하고 응답 평문 토큰을 `[REDACTED]`로 마스킹합니다.
    - `scripts/generate_winget_manifests.py`로 WinGet `1.6.0` 표준 4개 매니페스트 생성 및 SHA-256·라이선스·프라이버시 정합성을 자체 검증합니다.
+8. **초경량 워킹트리 타임머신 금고 (`aegis-timemachine`)**
+   - `%LOCALAPPDATA%\AegisDock\timemachine\<repo-hash>\` 기반 SHA-256 CAS 스냅샷(`8 MiB`/파일 · `64 MiB`/스냅샷 상한, Hard Denylist 시크릿·모델 웨이트 제외, 보존 한도 프루닝·고아 블롭 GC), 선택 파일 복원(`--path`), 복원 직전 `pre-restore-safety` 자동 백업 후 원자적 교체를 지원합니다.
+9. **순수 Win32 로컬 리스닝 포트 & 좀비 서버 레이더 (`aegis-portwatch`)**
+   - 소켓 오픈 `0건`·`netstat` 서브프로세스 `0건` 순수 Win32 `GetExtendedTcpTable`/`GetExtendedUdpTable` FFI로 `0.0.0.0`/`::` 노출 개발 서버·DB 포트를 `HIGH`로 즉시 경고하고, Protected Process Allowlist는 `ERR_PROTECTED_PROCESS`로 종료를 하드 차단합니다.
 
 ## 실측 메모리·경량화 벤치마크
 
