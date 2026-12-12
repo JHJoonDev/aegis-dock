@@ -291,6 +291,14 @@ impl Default for Appearance {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_ledger_days() -> u32 {
+    30
+}
+
 /// AI coding agent firewall, HUD capsule, Git guard, and cache GC preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -307,6 +315,15 @@ pub struct FirewallConfig {
     pub gc_min_age_minutes: u64,
     /// Prefer moving reclaimed entries to the Windows Recycle Bin instead of permanent removal.
     pub gc_use_recycle_bin: bool,
+    /// Block paid Gemini image/video media generation API misuse in `aegis-gitguard`.
+    #[serde(default = "default_true")]
+    pub block_billing_media_api: bool,
+    /// Block accidental staging of large AI model weight binaries in `aegis-gitguard`.
+    #[serde(default = "default_true")]
+    pub block_model_weights: bool,
+    /// Rolling window in days for the local Agent Ledger summary (clamped to `7..=90`).
+    #[serde(default = "default_ledger_days")]
+    pub ledger_days: u32,
 }
 
 impl Default for FirewallConfig {
@@ -318,6 +335,9 @@ impl Default for FirewallConfig {
             gc_stage2_enabled: false,
             gc_min_age_minutes: 60,
             gc_use_recycle_bin: true,
+            block_billing_media_api: true,
+            block_model_weights: true,
+            ledger_days: 30,
         }
     }
 }
@@ -709,6 +729,7 @@ impl DockConfig {
         self.behavior.autohide_delay_ms = self.behavior.autohide_delay_ms.min(60_000);
         self.behavior.popup_delay_ms = self.behavior.popup_delay_ms.min(60_000);
         self.behavior.autohide_steps = self.behavior.autohide_steps.min(10_000);
+        self.firewall.ledger_days = self.firewall.ledger_days.clamp(7, 90);
         let mut used: HashSet<_> = self
             .items
             .iter()
@@ -1330,5 +1351,24 @@ mod tests {
         // Legacy bundled font family name migrates seamlessly to Aegis prefix.
         let loaded_legacy = DockConfig::load(&legacy).unwrap();
         assert_eq!(loaded_legacy.appearance.label.font, "Aegis Modern Sans");
+    }
+
+    #[test]
+    fn firewall_v03_fields_default_for_legacy_toml_and_clamp_ledger_days() {
+        let mut legacy: DockConfig =
+            toml::from_str("[firewall]\nshow_shield_pill = false\ngc_min_age_minutes = 45\n")
+                .unwrap();
+        assert!(!legacy.firewall.show_shield_pill);
+        assert!(legacy.firewall.block_billing_media_api);
+        assert!(legacy.firewall.block_model_weights);
+        assert_eq!(legacy.firewall.ledger_days, 30);
+
+        legacy.firewall.ledger_days = 2;
+        legacy.validate();
+        assert_eq!(legacy.firewall.ledger_days, 7);
+
+        legacy.firewall.ledger_days = 365;
+        legacy.validate();
+        assert_eq!(legacy.firewall.ledger_days, 90);
     }
 }

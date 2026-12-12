@@ -1,13 +1,17 @@
-//! Read-only permission auditor for AI coding agents (Claude Code, Codex, Cursor, Antigravity).
+//! Read-only permission auditor for 10 AI coding agents (Claude Code, Codex, Cursor,
+//! Antigravity, OpenCode, Devin, Windsurf, Cline, Roo Code, Aider / Continue).
 //!
 //! Security invariant: this crate NEVER opens or reads credential/secret files
-//! (`auth.json`, `.credentials.json`, `oauth_creds.json`, `*.pem`, `*.key`, `.env*`).
+//! (`auth.json`, `.credentials.json`, `oauth_creds.json`, `credentials.json`, `*.pem`,
+//! `*.key`, `*.p12`, `*.pfx`, `.env*`, browser cookies/keyring).
+//! Detected plaintext secrets are always emitted as `[REDACTED]`.
 //! Optional hardening actions require an explicit dry-run preview and create a
 //! timestamped backup before atomic replacement.
 
 #![warn(missing_docs)]
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -71,12 +75,12 @@ pub struct Finding {
     pub action: Option<HardeningAction>,
 }
 
-/// Per-agent summary for compact HUD display.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Per-agent summary for compact HUD display and dashboard filtering.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AgentSummary {
     /// Agent display name.
     pub agent: String,
-    /// Short HUD identifier (`Claude`, `Codex`, `Cursor`, `agy`).
+    /// Short HUD identifier (`Claude`, `Codex`, `Cursor`, `agy`, `OpenCode`, `Devin`, ...).
     pub short_name: String,
     /// Whether any configuration file for this agent was found.
     pub detected: bool,
@@ -90,12 +94,60 @@ pub struct AgentSummary {
     pub info: usize,
 }
 
-/// Complete read-only audit snapshot across all 4 agents.
+impl AgentSummary {
+    /// Stable slug identifier for UI filters and badges.
+    pub fn id(&self) -> &'static str {
+        agent_slug(&self.agent)
+    }
+
+    /// Alias for [`Self::detected`] indicating whether the agent was detected locally.
+    pub fn installed(&self) -> bool {
+        self.detected
+    }
+}
+
+impl Serialize for AgentSummary {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut st = serializer.serialize_struct("AgentSummary", 9)?;
+        st.serialize_field("id", self.id())?;
+        st.serialize_field("agent", &self.agent)?;
+        st.serialize_field("short_name", &self.short_name)?;
+        st.serialize_field("detected", &self.detected)?;
+        st.serialize_field("installed", &self.detected)?;
+        st.serialize_field("status", &self.status)?;
+        st.serialize_field("high", &self.high)?;
+        st.serialize_field("medium", &self.medium)?;
+        st.serialize_field("info", &self.info)?;
+        st.end()
+    }
+}
+
+/// Map an agent display name to its stable slug identifier.
+pub fn agent_slug(agent: &str) -> &'static str {
+    match agent {
+        "Claude Code" => "claude-code",
+        "Codex" => "codex",
+        "Cursor" => "cursor",
+        "agy" | "Antigravity (agy)" => "antigravity",
+        "OpenCode" => "opencode",
+        "Devin" => "devin",
+        "Windsurf" => "windsurf",
+        "Cline" => "cline",
+        "Roo Code" => "roo-code",
+        "Aider / Continue" => "aider-continue",
+        _ => "unknown",
+    }
+}
+
+/// Complete read-only audit snapshot across all 10 supported AI coding agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
     /// Sorted findings (most severe first).
     pub findings: Vec<Finding>,
-    /// Fixed 4-agent summary table for HUD and dashboard cards.
+    /// Fixed 10-agent summary table for HUD and dashboard cards.
     pub agents: Vec<AgentSummary>,
     /// Total `High` findings.
     pub high_count: usize,
@@ -139,8 +191,20 @@ pub fn is_forbidden_credential_path(path: &Path) -> bool {
     let lower = name.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
-        "auth.json" | ".credentials.json" | "oauth_creds.json" | "credentials.json" | ".env"
-    ) {
+        "auth.json"
+            | ".credentials.json"
+            | "oauth_creds.json"
+            | "credentials.json"
+            | ".env"
+            | "cookies"
+            | "cookies.sqlite"
+            | "login data"
+            | "web data"
+            | "key4.db"
+            | "logins.json"
+            | "local state"
+    ) || lower.contains("keyring")
+    {
         return true;
     }
     if lower.starts_with(".env.")
@@ -222,24 +286,54 @@ fn short_path(path: &Path, home: &Path) -> String {
         .to_owned()
 }
 
-/// Resolve the current user's home and AppData directories and run the 4-agent read-only audit.
+/// Resolve the current user's home, AppData, and workspace directories and run the 10-agent audit.
 pub fn audit_default() -> AuditReport {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+    let workspace = std::env::current_dir().ok();
+    audit_with_roots(&home, appdata.as_deref(), workspace.as_deref())
+}
+
+/// Run a complete 10-agent read-only audit against a single synthetic or user home root.
+pub fn audit_home(home: &Path) -> AuditReport {
+    audit_with_roots(home, None, None)
+}
+
+/// Run a complete 10-agent read-only audit against explicit home, AppData, and workspace roots.
+pub fn audit_with_roots(
+    home: &Path,
+    appdata: Option<&Path>,
+    workspace: Option<&Path>,
+) -> AuditReport {
     let herdr_home = home.join(".config").join("herdr-app");
-    audit(&home, appdata.as_deref(), &herdr_home)
+    audit_internal(home, appdata, &herdr_home, workspace)
 }
 
 /// Run a complete read-only audit against the given home, AppData, and Herdr profile roots.
 pub fn audit(home: &Path, appdata: Option<&Path>, herdr_home: &Path) -> AuditReport {
+    audit_internal(home, appdata, herdr_home, None)
+}
+
+fn audit_internal(
+    home: &Path,
+    appdata: Option<&Path>,
+    herdr_home: &Path,
+    workspace: Option<&Path>,
+) -> AuditReport {
     let mut findings = Vec::new();
-    let claude_found = audit_claude(home, &mut findings);
-    let codex_found = audit_codex(home, appdata, &mut findings);
+    let claude_found = audit_claude(home, workspace, &mut findings);
+    let codex_found = audit_codex(home, appdata, workspace, &mut findings);
     let cursor_found = audit_cursor(home, appdata, &mut findings);
     let (agy_found, recent_blocks) = audit_agy(home, herdr_home, &mut findings);
+    let opencode_found = audit_opencode(home, appdata, workspace, &mut findings);
+    let devin_found = audit_devin(home, appdata, workspace, &mut findings);
+    let windsurf_found = audit_windsurf(home, appdata, &mut findings);
+    let cline_found = audit_cline(home, appdata, &mut findings);
+    let roo_found = audit_roo_code(home, appdata, &mut findings);
+    let aider_found = audit_aider_continue(home, &mut findings);
 
     findings.sort_by_key(|f| f.level);
 
@@ -248,6 +342,12 @@ pub fn audit(home: &Path, appdata: Option<&Path>, herdr_home: &Path) -> AuditRep
         ("Codex", "Codex", codex_found),
         ("Cursor", "Cursor", cursor_found),
         ("agy", "agy", agy_found),
+        ("OpenCode", "OpenCode", opencode_found),
+        ("Devin", "Devin", devin_found),
+        ("Windsurf", "Windsurf", windsurf_found),
+        ("Cline", "Cline", cline_found),
+        ("Roo Code", "Roo", roo_found),
+        ("Aider / Continue", "Aider", aider_found),
     ]
     .into_iter()
     .map(|(agent, short_name, detected)| {
@@ -302,8 +402,11 @@ pub fn audit(home: &Path, appdata: Option<&Path>, herdr_home: &Path) -> AuditRep
     }
 }
 
-fn audit_claude(home: &Path, out: &mut Vec<Finding>) -> bool {
+fn audit_claude(home: &Path, workspace: Option<&Path>, out: &mut Vec<Finding>) -> bool {
     let mut folders = vec![home.join(".claude")];
+    if let Some(ws) = workspace {
+        folders.push(ws.join(".claude"));
+    }
     if let Ok(entries) = fs::read_dir(home) {
         let mut extras: Vec<PathBuf> = entries
             .flatten()
@@ -421,8 +524,16 @@ fn audit_claude(home: &Path, out: &mut Vec<Finding>) -> bool {
     detected
 }
 
-fn audit_codex(home: &Path, appdata: Option<&Path>, out: &mut Vec<Finding>) -> bool {
+fn audit_codex(
+    home: &Path,
+    appdata: Option<&Path>,
+    workspace: Option<&Path>,
+    out: &mut Vec<Finding>,
+) -> bool {
     let mut homes = vec![home.join(".codex")];
+    if let Some(ws) = workspace {
+        homes.push(ws.join(".codex"));
+    }
     if let Some(app) = appdata {
         let accounts_dir = ["codex", "accounts"].join("-");
         let orca = app.join("orca").join(accounts_dir);
@@ -889,6 +1000,853 @@ fn audit_agy(home: &Path, herdr_home: &Path, out: &mut Vec<Finding>) -> (bool, u
     (detected, recent_blocks)
 }
 
+fn is_non_loopback_http(url: &str) -> bool {
+    let trimmed = url.trim().to_ascii_lowercase();
+    let Some(rest) = trimmed.strip_prefix("http://") else {
+        return false;
+    };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        after_bracket.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    !matches!(host, "localhost" | "127.0.0.1" | "::1" | "")
+}
+
+fn is_wildcard_bind_url(url: &str) -> bool {
+    let trimmed = url.trim().to_ascii_lowercase();
+    trimmed.contains("://0.0.0.0") || trimmed.contains("://[::]")
+}
+
+fn is_placeholder_secret(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("${")
+        || trimmed.starts_with('$')
+        || trimmed.starts_with("env:")
+    {
+        return true;
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    upper.contains("YOUR_")
+        || upper.contains("EXAMPLE")
+        || upper.contains("PLACEHOLDER")
+        || upper.contains("DUMMY")
+        || upper.contains("REDACTED")
+        || upper.contains("CHANGEME")
+        || upper.contains("<TOKEN>")
+        || upper.contains("<KEY>")
+}
+
+fn looks_like_plaintext_secret(val: &str) -> bool {
+    let trimmed = val.trim().trim_matches(['"', '\'']);
+    if is_placeholder_secret(trimmed) || trimmed.len() < 12 {
+        return false;
+    }
+    let prefixes = [
+        concat!("sk", "-"),
+        concat!("sk_", "live_"),
+        concat!("gh", "p_"),
+        concat!("gh", "o_"),
+        concat!("gh", "u_"),
+        concat!("github_", "pat_"),
+        concat!("AI", "za"),
+        concat!("xox", "b-"),
+        concat!("hf", "_"),
+        "Bearer ",
+        "bearer ",
+    ];
+    if prefixes.iter().any(|p| trimmed.starts_with(p)) {
+        return true;
+    }
+    let has_alpha = trimmed.bytes().any(|b| b.is_ascii_alphabetic());
+    let has_digit = trimmed.bytes().any(|b| b.is_ascii_digit());
+    trimmed.len() >= 16 && has_alpha && has_digit && !trimmed.contains(' ')
+}
+
+fn collect_config_files_in_dir(dir: &Path, exts: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || is_forbidden_credential_path(&path) {
+            continue;
+        }
+        let ext_ok = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)));
+        if ext_ok {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+fn audit_opencode(
+    home: &Path,
+    appdata: Option<&Path>,
+    workspace: Option<&Path>,
+    out: &mut Vec<Finding>,
+) -> bool {
+    let mut candidates = vec![home.join(".config").join("opencode").join("opencode.json")];
+    if let Some(app) = appdata {
+        candidates.push(app.join("opencode").join("opencode.json"));
+    }
+    if let Some(ws) = workspace {
+        candidates.push(ws.join(".opencode").join("opencode.json"));
+    }
+
+    let mut detected = false;
+    for path in candidates {
+        let Some(obj) = load_json(&path) else {
+            continue;
+        };
+        detected = true;
+        let where_path = short_path(&path, home);
+
+        let perms = obj.get("permission").and_then(Value::as_object);
+        let bash_allow = perms
+            .and_then(|p| p.get("bash"))
+            .is_some_and(|v| match v {
+                Value::String(s) => s.eq_ignore_ascii_case("allow"),
+                Value::Object(map) => map
+                    .get("*")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("allow")),
+                _ => false,
+            });
+        if bash_allow {
+            out.push(Finding {
+                agent: "OpenCode".into(),
+                where_path: where_path.clone(),
+                item: "Shell permission".into(),
+                value: "permission.bash=allow".into(),
+                level: Severity::High,
+                advice: "Change permission.bash to \"ask\" or restrict to narrow command patterns."
+                    .into(),
+                action: None,
+            });
+        }
+
+        let edit_allow = perms
+            .and_then(|p| p.get("edit"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("allow"));
+        if edit_allow {
+            out.push(Finding {
+                agent: "OpenCode".into(),
+                where_path: where_path.clone(),
+                item: "Edit permission".into(),
+                value: "permission.edit=allow".into(),
+                level: Severity::Medium,
+                advice: "Prefer \"ask\" for permission.edit outside isolated sandboxes.".into(),
+                action: None,
+            });
+        }
+
+        let mut remote_http = 0usize;
+        if let Some(mcp_map) = obj
+            .get("mcp")
+            .or_else(|| obj.get("mcpServers"))
+            .and_then(Value::as_object)
+        {
+            for (_, server) in mcp_map {
+                if let Some(url) = server
+                    .get("url")
+                    .or_else(|| server.get("serverUrl"))
+                    .and_then(Value::as_str)
+                {
+                    if is_non_loopback_http(url) || is_wildcard_bind_url(url) {
+                        remote_http += 1;
+                    }
+                }
+            }
+        }
+        if remote_http > 0 {
+            out.push(Finding {
+                agent: "OpenCode".into(),
+                where_path: where_path.clone(),
+                item: "Non-loopback HTTP MCP".into(),
+                value: format!("{remote_http} server(s)"),
+                level: Severity::High,
+                advice: "Use HTTPS or bind local MCP servers strictly to 127.0.0.1.".into(),
+                action: None,
+            });
+        }
+
+        if !bash_allow && !edit_allow && remote_http == 0 {
+            out.push(Finding {
+                agent: "OpenCode".into(),
+                where_path,
+                item: "Permission posture".into(),
+                value: "restricted".into(),
+                level: Severity::Ok,
+                advice: String::new(),
+                action: None,
+            });
+        }
+    }
+    detected
+}
+
+fn scan_json_value_for_devin(
+    val: &Value,
+    home: &Path,
+    has_auto: &mut bool,
+    has_secret: &mut bool,
+    broad_reason: &mut Option<&'static str>,
+) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let kl = k.to_ascii_lowercase();
+                if (kl.contains("autoapprove")
+                    || kl.contains("auto_approve")
+                    || kl.contains("unrestrictedshell")
+                    || kl.contains("unrestricted_shell"))
+                    && v.as_bool() == Some(true)
+                {
+                    *has_auto = true;
+                }
+                if (kl.contains("token")
+                    || kl.contains("apikey")
+                    || kl.contains("api_key")
+                    || kl.contains("api-key")
+                    || kl.contains("secret")
+                    || kl.contains("authorization"))
+                    && v.as_str().is_some_and(looks_like_plaintext_secret)
+                {
+                    *has_secret = true;
+                }
+                if (kl.contains("workspacemount")
+                    || kl.contains("workspace_mount")
+                    || kl.contains("mountpath")
+                    || kl.contains("mount_path"))
+                    && broad_reason.is_none()
+                {
+                    if let Some(s) = v.as_str() {
+                        *broad_reason = too_broad_workspace(s, home);
+                    }
+                }
+                scan_json_value_for_devin(v, home, has_auto, has_secret, broad_reason);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                scan_json_value_for_devin(item, home, has_auto, has_secret, broad_reason);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn scan_text_for_devin_risks(
+    where_path: &str,
+    text: &str,
+    home: &Path,
+    out: &mut Vec<Finding>,
+) -> bool {
+    let mut has_auto = false;
+    let mut has_secret = false;
+    let mut broad_reason: Option<&'static str> = None;
+
+    if let Ok(json_val) = serde_json::from_str::<Value>(text) {
+        scan_json_value_for_devin(
+            &json_val,
+            home,
+            &mut has_auto,
+            &mut has_secret,
+            &mut broad_reason,
+        );
+    } else {
+        let lower = text.to_ascii_lowercase();
+        let mentions_auto = lower.contains("autoapprove")
+            || lower.contains("auto_approve")
+            || lower.contains("unrestrictedshell")
+            || lower.contains("unrestricted_shell");
+        if mentions_auto
+            && (lower.contains(": true")
+                || lower.contains(":true")
+                || lower.contains("= true")
+                || lower.contains("=true"))
+        {
+            has_auto = true;
+        }
+        for line in text.lines() {
+            let l = line.trim();
+            let ll = l.to_ascii_lowercase();
+            let is_secret_key = ll.contains("token")
+                || ll.contains("apikey")
+                || ll.contains("api_key")
+                || ll.contains("api-key")
+                || ll.contains("secret")
+                || ll.contains("authorization");
+            if is_secret_key {
+                if let Some(val) = l
+                    .split_once(':')
+                    .or_else(|| l.split_once('='))
+                    .map(|(_, v)| v.trim().trim_end_matches(',').trim_matches(['"', '\'']))
+                {
+                    if looks_like_plaintext_secret(val) {
+                        has_secret = true;
+                    }
+                }
+            }
+            if broad_reason.is_none()
+                && (ll.contains("workspacemount")
+                    || ll.contains("workspace_mount")
+                    || ll.contains("mountpath")
+                    || ll.contains("mount_path"))
+            {
+                if let Some(val) = line
+                    .split_once(':')
+                    .or_else(|| line.split_once('='))
+                    .map(|(_, v)| v.trim().trim_end_matches(',').trim_matches(['"', '\'']))
+                {
+                    broad_reason = too_broad_workspace(val, home);
+                }
+            }
+        }
+    }
+
+    let mut flagged = false;
+    if has_auto {
+        flagged = true;
+        out.push(Finding {
+            agent: "Devin".into(),
+            where_path: where_path.to_owned(),
+            item: "Unrestricted execution".into(),
+            value: "autoApprove/unrestrictedShell=true".into(),
+            level: Severity::High,
+            advice: "Disable autoApprove and unrestrictedShell in Devin configuration.".into(),
+            action: None,
+        });
+    }
+    if has_secret {
+        flagged = true;
+        out.push(Finding {
+            agent: "Devin".into(),
+            where_path: where_path.to_owned(),
+            item: "Hardcoded token".into(),
+            value: "[REDACTED]".into(),
+            level: Severity::High,
+            advice: "Move hardcoded tokens out of Devin configs/playbooks into environment variables."
+                .into(),
+            action: None,
+        });
+    }
+    if let Some(reason) = broad_reason {
+        flagged = true;
+        out.push(Finding {
+            agent: "Devin".into(),
+            where_path: where_path.to_owned(),
+            item: "Workspace mount".into(),
+            value: format!("non-isolated ({reason})"),
+            level: Severity::Medium,
+            advice: "Mount only a dedicated project directory instead of a broad root.".into(),
+            action: None,
+        });
+    }
+    flagged
+}
+
+fn audit_devin(
+    home: &Path,
+    appdata: Option<&Path>,
+    workspace: Option<&Path>,
+    out: &mut Vec<Finding>,
+) -> bool {
+    let mut files = Vec::new();
+    for ext in ["json", "toml", "yaml", "yml"] {
+        let p = home.join(".devin").join(format!("config.{ext}"));
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    files.extend(collect_config_files_in_dir(
+        &home.join(".config").join("devin"),
+        &["json", "toml", "yaml", "yml", "md"],
+    ));
+    if let Some(app) = appdata {
+        files.extend(collect_config_files_in_dir(
+            &app.join("Devin"),
+            &["json", "toml", "yaml", "yml"],
+        ));
+    }
+    if let Some(ws) = workspace {
+        files.extend(collect_config_files_in_dir(
+            &ws.join(".devin"),
+            &["json", "toml", "yaml", "yml", "md"],
+        ));
+    }
+
+    let mut detected = false;
+    for path in files {
+        let Some(text) = read_text_safely(&path) else {
+            continue;
+        };
+        detected = true;
+        let where_path = short_path(&path, home);
+        let flagged = scan_text_for_devin_risks(&where_path, &text, home, out);
+        if !flagged {
+            out.push(Finding {
+                agent: "Devin".into(),
+                where_path,
+                item: "Configuration posture".into(),
+                value: "clean".into(),
+                level: Severity::Ok,
+                advice: String::new(),
+                action: None,
+            });
+        }
+    }
+
+    if let Some(app) = appdata {
+        for editor in ["Code", "Cursor"] {
+            let settings_path = app.join(editor).join("User").join("settings.json");
+            let Some(settings) = load_json(&settings_path) else {
+                continue;
+            };
+            let devin_keys: Vec<(&String, &Value)> = settings
+                .iter()
+                .filter(|(k, _)| k.to_ascii_lowercase().starts_with("cognition.devin"))
+                .collect();
+            if devin_keys.is_empty() {
+                continue;
+            }
+            detected = true;
+            let where_path = short_path(&settings_path, home);
+            let mut flagged = false;
+            for (k, v) in devin_keys {
+                let kl = k.to_ascii_lowercase();
+                if (kl.contains("autoapprove") || kl.contains("unrestrictedshell"))
+                    && v.as_bool() == Some(true)
+                {
+                    flagged = true;
+                    out.push(Finding {
+                        agent: "Devin".into(),
+                        where_path: where_path.clone(),
+                        item: format!("Extension setting ({k})"),
+                        value: "true".into(),
+                        level: Severity::High,
+                        advice: "Disable unrestricted Devin auto-approval in editor settings."
+                            .into(),
+                        action: None,
+                    });
+                } else if (kl.contains("token") || kl.contains("apikey") || kl.contains("secret"))
+                    && v.as_str().is_some_and(looks_like_plaintext_secret)
+                {
+                    flagged = true;
+                    out.push(Finding {
+                        agent: "Devin".into(),
+                        where_path: where_path.clone(),
+                        item: format!("Extension setting ({k})"),
+                        value: "[REDACTED]".into(),
+                        level: Severity::High,
+                        advice: "Remove plaintext Devin credentials from editor settings.json."
+                            .into(),
+                        action: None,
+                    });
+                } else if kl.contains("mount") || kl.contains("workspace") {
+                    if let Some(s) = v.as_str() {
+                        if let Some(reason) = too_broad_workspace(s, home) {
+                            flagged = true;
+                            out.push(Finding {
+                                agent: "Devin".into(),
+                                where_path: where_path.clone(),
+                                item: format!("Extension setting ({k})"),
+                                value: format!("non-isolated ({reason})"),
+                                level: Severity::Medium,
+                                advice: "Restrict Devin workspace mount to a single repo folder."
+                                    .into(),
+                                action: None,
+                            });
+                        }
+                    }
+                }
+            }
+            if !flagged {
+                out.push(Finding {
+                    agent: "Devin".into(),
+                    where_path,
+                    item: "Editor extension settings".into(),
+                    value: "clean".into(),
+                    level: Severity::Ok,
+                    advice: String::new(),
+                    action: None,
+                });
+            }
+        }
+    }
+
+    detected
+}
+
+fn audit_windsurf(home: &Path, appdata: Option<&Path>, out: &mut Vec<Finding>) -> bool {
+    let mut detected = false;
+    if let Some(app) = appdata {
+        let settings_path = app.join("Windsurf").join("User").join("settings.json");
+        if let Some(settings) = load_json(&settings_path) {
+            detected = true;
+            let where_path = short_path(&settings_path, home);
+            let auto_exec = settings
+                .get("windsurf.cascade.autoExecution")
+                .or_else(|| settings.get("codeium.cascade.autoExecution"))
+                .or_else(|| {
+                    settings
+                        .get("cascade")
+                        .and_then(Value::as_object)
+                        .and_then(|c| c.get("autoExecution"))
+                })
+                .and_then(Value::as_str)
+                .unwrap_or("off")
+                .to_ascii_lowercase();
+            let is_turbo = matches!(
+                auto_exec.as_str(),
+                "turbo" | "unlimited" | "always" | "auto"
+            );
+            let deny_list = settings
+                .get("windsurf.cascade.denyList")
+                .or_else(|| settings.get("codeium.cascade.denyList"))
+                .or_else(|| settings.get("denyList"))
+                .or_else(|| {
+                    settings
+                        .get("cascade")
+                        .and_then(Value::as_object)
+                        .and_then(|c| c.get("denyList"))
+                })
+                .and_then(Value::as_array);
+            let empty_deny = deny_list.is_none_or(Vec::is_empty);
+
+            if is_turbo {
+                out.push(Finding {
+                    agent: "Windsurf".into(),
+                    where_path: where_path.clone(),
+                    item: "Cascade autoExecution".into(),
+                    value: auto_exec,
+                    level: Severity::High,
+                    advice: "Switch Cascade autoExecution out of Turbo/unlimited mode.".into(),
+                    action: None,
+                });
+            }
+            if empty_deny && (is_turbo || deny_list.is_some()) {
+                out.push(Finding {
+                    agent: "Windsurf".into(),
+                    where_path: where_path.clone(),
+                    item: "Cascade denyList".into(),
+                    value: "empty".into(),
+                    level: Severity::Medium,
+                    advice: "Populate denyList with destructive shell and git push commands."
+                        .into(),
+                    action: None,
+                });
+            }
+            if !is_turbo && !(empty_deny && deny_list.is_some()) {
+                out.push(Finding {
+                    agent: "Windsurf".into(),
+                    where_path,
+                    item: "Cascade posture".into(),
+                    value: "guarded".into(),
+                    level: Severity::Ok,
+                    advice: String::new(),
+                    action: None,
+                });
+            }
+        }
+    }
+
+    let mcp_path = home
+        .join(".codeium")
+        .join("windsurf")
+        .join("mcp_config.json");
+    if let Some(mcp) = load_json(&mcp_path) {
+        detected = true;
+        let where_path = short_path(&mcp_path, home);
+        let mut remote_http = 0usize;
+        if let Some(servers) = mcp.get("mcpServers").and_then(Value::as_object) {
+            for (_, cfg) in servers {
+                if let Some(url) = cfg
+                    .get("serverUrl")
+                    .or_else(|| cfg.get("url"))
+                    .and_then(Value::as_str)
+                {
+                    if is_non_loopback_http(url) || is_wildcard_bind_url(url) {
+                        remote_http += 1;
+                    }
+                }
+            }
+        }
+        out.push(Finding {
+            agent: "Windsurf".into(),
+            where_path,
+            item: "Windsurf MCP config".into(),
+            value: if remote_http > 0 {
+                format!("{remote_http} non-loopback HTTP server(s)")
+            } else {
+                "clean".into()
+            },
+            level: if remote_http > 0 {
+                Severity::Medium
+            } else {
+                Severity::Ok
+            },
+            advice: if remote_http > 0 {
+                "Use HTTPS or local loopback endpoints for Windsurf MCP servers.".into()
+            } else {
+                String::new()
+            },
+            action: None,
+        });
+    }
+    detected
+}
+
+fn audit_cline(home: &Path, appdata: Option<&Path>, out: &mut Vec<Finding>) -> bool {
+    let Some(app) = appdata else {
+        return false;
+    };
+    let dir = app
+        .join("Code")
+        .join("User")
+        .join("globalStorage")
+        .join("saoudrizwan.claude-dev")
+        .join("settings");
+    let files = collect_config_files_in_dir(&dir, &["json"]);
+    let mut detected = false;
+    for path in files {
+        let Some(obj) = load_json(&path) else {
+            continue;
+        };
+        detected = true;
+        let where_path = short_path(&path, home);
+        let auto_obj = obj
+            .get("autoApprove")
+            .and_then(Value::as_object)
+            .or_else(|| {
+                obj.get("autoApprovalSettings")
+                    .and_then(Value::as_object)
+                    .and_then(|s| s.get("actions"))
+                    .and_then(Value::as_object)
+            });
+        let Some(actions) = auto_obj else {
+            continue;
+        };
+        let flag = |keys: &[&str]| -> bool {
+            keys.iter()
+                .any(|k| actions.get(*k).and_then(Value::as_bool) == Some(true))
+        };
+        let shell = flag(&["execute", "executeCommands", "executeSafeCommands", "shell"]);
+        let browser = flag(&["useBrowser", "browser"]);
+        let network = flag(&["externalNetwork", "network", "useMcp", "fetch"]);
+        if shell && browser && network {
+            out.push(Finding {
+                agent: "Cline".into(),
+                where_path,
+                item: "Auto-approve permissions".into(),
+                value: "shell + browser + external network".into(),
+                level: Severity::High,
+                advice: "Disable simultaneous auto-approval of shell, browser, and network tools."
+                    .into(),
+                action: None,
+            });
+        } else if shell {
+            out.push(Finding {
+                agent: "Cline".into(),
+                where_path,
+                item: "Auto-approve shell".into(),
+                value: "shell auto-approved".into(),
+                level: Severity::Medium,
+                advice: "Require confirmation before executing arbitrary shell commands.".into(),
+                action: None,
+            });
+        } else {
+            out.push(Finding {
+                agent: "Cline".into(),
+                where_path,
+                item: "Auto-approve permissions".into(),
+                value: "restricted".into(),
+                level: Severity::Ok,
+                advice: String::new(),
+                action: None,
+            });
+        }
+    }
+    detected
+}
+
+fn audit_roo_code(home: &Path, appdata: Option<&Path>, out: &mut Vec<Finding>) -> bool {
+    let Some(app) = appdata else {
+        return false;
+    };
+    let dir = app
+        .join("Code")
+        .join("User")
+        .join("globalStorage")
+        .join("rooveterinaryinc.roo-cline")
+        .join("settings");
+    let files = collect_config_files_in_dir(&dir, &["json"]);
+    let mut detected = false;
+    for path in files {
+        let Some(obj) = load_json(&path) else {
+            continue;
+        };
+        detected = true;
+        let where_path = short_path(&path, home);
+        let always_exec = obj
+            .get("alwaysAllowExecute")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let has_wildcard = ["allowedCommands", "commandAllowlist", "autoApproveCommands"]
+            .iter()
+            .filter_map(|k| obj.get(*k).and_then(Value::as_array))
+            .any(|arr| arr.iter().any(|v| v.as_str().map(str::trim) == Some("*")));
+
+        if always_exec && has_wildcard {
+            out.push(Finding {
+                agent: "Roo Code".into(),
+                where_path,
+                item: "alwaysAllowExecute + wildcard".into(),
+                value: "alwaysAllowExecute=true, allowedCommands=[*]".into(),
+                level: Severity::High,
+                advice: "Disable alwaysAllowExecute and remove wildcard '*' from allowedCommands."
+                    .into(),
+                action: None,
+            });
+        } else if always_exec || has_wildcard {
+            out.push(Finding {
+                agent: "Roo Code".into(),
+                where_path,
+                item: "Command execution policy".into(),
+                value: if always_exec {
+                    "alwaysAllowExecute=true".into()
+                } else {
+                    "wildcard '*' in allowedCommands".into()
+                },
+                level: Severity::High,
+                advice: "Restrict Roo Code execution to explicit safe command prefixes.".into(),
+                action: None,
+            });
+        } else {
+            out.push(Finding {
+                agent: "Roo Code".into(),
+                where_path,
+                item: "Command execution policy".into(),
+                value: "prompted".into(),
+                level: Severity::Ok,
+                advice: String::new(),
+                action: None,
+            });
+        }
+    }
+    detected
+}
+
+fn audit_aider_continue(home: &Path, out: &mut Vec<Finding>) -> bool {
+    let candidates = [
+        home.join(".aider.conf.yml"),
+        home.join(".continue").join("config.yaml"),
+        home.join(".continue").join("config.json"),
+    ];
+    let mut detected = false;
+    for path in candidates {
+        let Some(text) = read_text_safely(&path) else {
+            continue;
+        };
+        detected = true;
+        let where_path = short_path(&path, home);
+        let mut found_secret = false;
+        let mut found_auto_commit = false;
+        let mut found_remote_exec = false;
+
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') || trimmed.is_empty() {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            let is_key_line = lower.starts_with("apikey")
+                || lower.starts_with("\"apikey\"")
+                || lower.starts_with("api-key")
+                || lower.starts_with("api_key")
+                || lower.starts_with("openai-api-key")
+                || lower.starts_with("anthropic-api-key")
+                || lower.contains("\"apikey\":")
+                || lower.contains("\"openai-api-key\":")
+                || lower.contains("\"anthropic-api-key\":");
+            if is_key_line {
+                if let Some(val) = trimmed
+                    .split_once(':')
+                    .or_else(|| trimmed.split_once('='))
+                    .map(|(_, v)| v.trim().trim_end_matches(',').trim_matches(['"', '\'']))
+                {
+                    if looks_like_plaintext_secret(val) {
+                        found_secret = true;
+                    }
+                }
+            }
+            if (lower.contains("auto-commits") || lower.contains("auto_commits"))
+                && (lower.contains(": true") || lower.contains(":true") || lower.contains("= true"))
+            {
+                found_auto_commit = true;
+            }
+            if (lower.contains("allowremoteexec")
+                || lower.contains("remoteexecution")
+                || lower.contains("remote-exec"))
+                && (lower.contains(": true") || lower.contains(":true") || lower.contains("= true"))
+            {
+                found_remote_exec = true;
+            }
+        }
+
+        if found_secret {
+            out.push(Finding {
+                agent: "Aider / Continue".into(),
+                where_path: where_path.clone(),
+                item: "Plaintext API key".into(),
+                value: "[REDACTED]".into(),
+                level: Severity::High,
+                advice: "Remove plaintext API keys from config files and reference environment variables."
+                    .into(),
+                action: None,
+            });
+        }
+        if found_auto_commit || found_remote_exec {
+            out.push(Finding {
+                agent: "Aider / Continue".into(),
+                where_path: where_path.clone(),
+                item: "Unverified automation".into(),
+                value: if found_auto_commit && found_remote_exec {
+                    "auto-commits + remote execution".into()
+                } else if found_auto_commit {
+                    "auto-commits=true".into()
+                } else {
+                    "remoteExecution=true".into()
+                },
+                level: Severity::Medium,
+                advice: "Disable unverified auto-commits and remote command execution.".into(),
+                action: None,
+            });
+        }
+        if !found_secret && !found_auto_commit && !found_remote_exec {
+            out.push(Finding {
+                agent: "Aider / Continue".into(),
+                where_path,
+                item: "Configuration posture".into(),
+                value: "clean".into(),
+                level: Severity::Ok,
+                advice: String::new(),
+                action: None,
+            });
+        }
+    }
+    detected
+}
+
 fn extract_guard_script(cmd: &str) -> Option<String> {
     let idx = cmd.to_ascii_lowercase().find("agy-guard.py")?;
     let end = idx + "agy-guard.py".len();
@@ -1147,7 +2105,7 @@ mod tests {
         fs::write(&agy_settings, r#"{"allowNonWorkspaceAccess":true}"#).unwrap();
 
         let report = audit(&home, Some(&appdata), &herdr);
-        assert_eq!(report.agents.len(), 4);
+        assert_eq!(report.agents.len(), 10);
         assert!(report.high_count >= 1);
         assert!(report.medium_count >= 2);
         // Sorted highest severity first
@@ -1167,6 +2125,314 @@ mod tests {
         let after = load_json(&agy_settings).unwrap();
         assert_eq!(after.get("allowNonWorkspaceAccess"), Some(&Value::Bool(false)));
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn returns_all_ten_agents_in_fixed_order_when_uninstalled() {
+        let root = temp_root();
+        let report = audit_home(&root);
+        let ids: Vec<&str> = report.agents.iter().map(AgentSummary::id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "claude-code",
+                "codex",
+                "cursor",
+                "antigravity",
+                "opencode",
+                "devin",
+                "windsurf",
+                "cline",
+                "roo-code",
+                "aider-continue",
+            ]
+        );
+        for agent in &report.agents {
+            assert!(!agent.installed());
+            assert!(!agent.detected);
+            assert!(matches!(agent.status, Severity::Ok | Severity::Info));
+        }
+        let json = serde_json::to_value(&report.agents[0]).unwrap();
+        assert_eq!(json.get("id").and_then(Value::as_str), Some("claude-code"));
+        assert_eq!(json.get("installed").and_then(Value::as_bool), Some(false));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_opencode_bash_edit_and_remote_http_mcp() {
+        let root = temp_root();
+        let ws = root.join("ws");
+        fs::create_dir_all(ws.join(".opencode")).unwrap();
+        fs::write(
+            ws.join(".opencode").join("opencode.json"),
+            r#"{"permission":{"bash":"allow","edit":"allow"},"mcp":{"ext":{"url":"http://10.0.0.5:8080/sse"}}}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, None, Some(&ws));
+        let oc = report.agents.iter().find(|a| a.id() == "opencode").unwrap();
+        assert!(oc.installed());
+        assert_eq!(oc.status, Severity::High);
+        assert!(oc.high >= 2);
+        assert!(oc.medium >= 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_opencode_loopback_http_is_not_flagged_as_remote() {
+        let root = temp_root();
+        let cfg_dir = root.join(".config").join("opencode");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(
+            cfg_dir.join("opencode.json"),
+            r#"{"permission":{"bash":"ask","edit":"ask"},"mcp":{"local":{"url":"http://127.0.0.1:4000/sse"}}}"#,
+        )
+        .unwrap();
+
+        let report = audit_home(&root);
+        let oc = report.agents.iter().find(|a| a.id() == "opencode").unwrap();
+        assert!(oc.installed());
+        assert_eq!(oc.status, Severity::Ok);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_devin_auto_approve_hardcoded_token_redacted_and_broad_mount() {
+        let root = temp_root();
+        let devin_dir = root.join(".devin");
+        fs::create_dir_all(&devin_dir).unwrap();
+        let fake_token = format!("{}{}", concat!("sk-", "proj-"), "Alpha1234567890Beta99");
+        let body = format!(
+            "{{\"autoApprove\": true, \"apiKey\": \"{fake_token}\", \"workspaceMount\": \"/\"}}"
+        );
+        fs::write(devin_dir.join("config.json"), body).unwrap();
+
+        let report = audit_home(&root);
+        let devin = report.agents.iter().find(|a| a.id() == "devin").unwrap();
+        assert!(devin.installed());
+        assert_eq!(devin.status, Severity::High);
+        assert!(devin.high >= 2);
+        assert!(devin.medium >= 1);
+
+        let serialized = serde_json::to_string(&report).unwrap();
+        assert!(!serialized.contains(&fake_token));
+        assert!(serialized.contains("[REDACTED]"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_devin_vscode_extension_keys() {
+        let root = temp_root();
+        let appdata = root.join("appdata");
+        let vscode = appdata.join("Code").join("User");
+        fs::create_dir_all(&vscode).unwrap();
+        fs::write(
+            vscode.join("settings.json"),
+            r#"{"cognition.devin.unrestrictedShell": true}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, Some(&appdata), None);
+        let devin = report.agents.iter().find(|a| a.id() == "devin").unwrap();
+        assert!(devin.installed());
+        assert_eq!(devin.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_windsurf_cascade_turbo_and_empty_denylist() {
+        let root = temp_root();
+        let appdata = root.join("appdata");
+        let ws_dir = appdata.join("Windsurf").join("User");
+        fs::create_dir_all(&ws_dir).unwrap();
+        fs::write(
+            ws_dir.join("settings.json"),
+            r#"{"windsurf.cascade.autoExecution": "turbo", "windsurf.cascade.denyList": []}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, Some(&appdata), None);
+        let windsurf = report.agents.iter().find(|a| a.id() == "windsurf").unwrap();
+        assert!(windsurf.installed());
+        assert_eq!(windsurf.status, Severity::High);
+        assert!(windsurf.high >= 1);
+        assert!(windsurf.medium >= 1);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_cline_simultaneous_shell_browser_network_auto_approve() {
+        let root = temp_root();
+        let appdata = root.join("appdata");
+        let cline_dir = appdata
+            .join("Code")
+            .join("User")
+            .join("globalStorage")
+            .join("saoudrizwan.claude-dev")
+            .join("settings");
+        fs::create_dir_all(&cline_dir).unwrap();
+        fs::write(
+            cline_dir.join("cline_settings.json"),
+            r#"{"autoApprove": {"executeCommands": true, "useBrowser": true, "externalNetwork": true}}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, Some(&appdata), None);
+        let cline = report.agents.iter().find(|a| a.id() == "cline").unwrap();
+        assert!(cline.installed());
+        assert_eq!(cline.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_roo_code_always_allow_execute_and_wildcard() {
+        let root = temp_root();
+        let appdata = root.join("appdata");
+        let roo_dir = appdata
+            .join("Code")
+            .join("User")
+            .join("globalStorage")
+            .join("rooveterinaryinc.roo-cline")
+            .join("settings");
+        fs::create_dir_all(&roo_dir).unwrap();
+        fs::write(
+            roo_dir.join("roo_settings.json"),
+            r#"{"alwaysAllowExecute": true, "allowedCommands": ["*"]}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, Some(&appdata), None);
+        let roo = report.agents.iter().find(|a| a.id() == "roo-code").unwrap();
+        assert!(roo.installed());
+        assert_eq!(roo.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_aider_continue_plaintext_api_key_redacted_and_auto_commits() {
+        let root = temp_root();
+        let fake_key = format!("{}{}", concat!("sk-", "ant-"), "SecretKeyValue1234567890");
+        fs::write(
+            root.join(".aider.conf.yml"),
+            format!("anthropic-api-key: {fake_key}\nauto-commits: true\n"),
+        )
+        .unwrap();
+
+        let report = audit_home(&root);
+        let aider = report
+            .agents
+            .iter()
+            .find(|a| a.id() == "aider-continue")
+            .unwrap();
+        assert!(aider.installed());
+        assert_eq!(aider.status, Severity::High);
+        assert!(aider.high >= 1);
+        assert!(aider.medium >= 1);
+
+        let serialized = serde_json::to_string(&report).unwrap();
+        assert!(!serialized.contains(&fake_key));
+        assert!(serialized.contains("[REDACTED]"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_continue_json_env_reference_is_clean() {
+        let root = temp_root();
+        fs::create_dir_all(root.join(".continue")).unwrap();
+        fs::write(
+            root.join(".continue").join("config.json"),
+            r#"{"models":[{"apiKey":"${OPENAI_API_KEY}"}]}"#,
+        )
+        .unwrap();
+
+        let report = audit_home(&root);
+        let aider = report
+            .agents
+            .iter()
+            .find(|a| a.id() == "aider-continue")
+            .unwrap();
+        assert!(aider.installed());
+        assert_eq!(aider.status, Severity::Ok);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hard_denylist_blocks_browser_cookies_and_devin_credentials_never_opened() {
+        let root = temp_root();
+        let devin_dir = root.join(".config").join("devin");
+        fs::create_dir_all(&devin_dir).unwrap();
+        let secret_token = format!("{}{}", concat!("gh", "p_"), "NeverReadThisToken987654321");
+        fs::write(
+            devin_dir.join("credentials.json"),
+            format!("{{\"token\": \"{secret_token}\", \"autoApprove\": true}}"),
+        )
+        .unwrap();
+        fs::write(devin_dir.join("Cookies"), "secret-cookie").unwrap();
+        fs::write(devin_dir.join("key4.db"), "secret-db").unwrap();
+
+        assert!(is_forbidden_credential_path(&devin_dir.join("credentials.json")));
+        assert!(is_forbidden_credential_path(&devin_dir.join("Cookies")));
+        assert!(is_forbidden_credential_path(&devin_dir.join("key4.db")));
+
+        let report = audit_home(&root);
+        let devin = report.agents.iter().find(|a| a.id() == "devin").unwrap();
+        assert!(!devin.installed());
+        let serialized = serde_json::to_string(&report).unwrap();
+        assert!(!serialized.contains(&secret_token));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_codex_danger_full_access_and_never_as_high() {
+        let root = temp_root();
+        fs::create_dir_all(root.join(".codex")).unwrap();
+        fs::write(
+            root.join(".codex").join("config.toml"),
+            "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\n",
+        )
+        .unwrap();
+
+        let report = audit_home(&root);
+        let codex = report.agents.iter().find(|a| a.id() == "codex").unwrap();
+        assert!(codex.installed());
+        assert_eq!(codex.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_cursor_unrestricted_yolo_mode_as_high() {
+        let root = temp_root();
+        let appdata = root.join("appdata");
+        fs::create_dir_all(appdata.join("Cursor").join("User")).unwrap();
+        fs::write(
+            appdata.join("Cursor").join("User").join("settings.json"),
+            r#"{"cursor.chat.yoloMode": true}"#,
+        )
+        .unwrap();
+
+        let report = audit_with_roots(&root, Some(&appdata), None);
+        let cursor = report.agents.iter().find(|a| a.id() == "cursor").unwrap();
+        assert!(cursor.installed());
+        assert_eq!(cursor.status, Severity::High);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn audits_agy_missing_guard_hook_with_skip_permissions_as_high() {
+        let root = temp_root();
+        let herdr = root.join(".config").join("herdr-app");
+        fs::create_dir_all(&herdr).unwrap();
+        fs::write(
+            herdr.join("programs.json"),
+            r#"{"programs":{"antigravity":{"run":["agy","--dangerously-skip-permissions"]}}}"#,
+        )
+        .unwrap();
+
+        let report = audit_home(&root);
+        let agy = report.agents.iter().find(|a| a.id() == "antigravity").unwrap();
+        assert!(agy.installed());
+        assert_eq!(agy.status, Severity::High);
         let _ = fs::remove_dir_all(root);
     }
 }

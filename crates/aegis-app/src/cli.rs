@@ -1,14 +1,16 @@
-//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`).
+//! CLI subcommands for `aegis-dock.exe` (`audit`, `git-guard`, `gc`, `mcp-guard`, `ledger`).
 
 use aegis_core::config::DockConfig;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Dispatch a firewall CLI subcommand if the first argument matches; returns `Some(exit_code)`.
 pub fn try_run(args: &[OsString]) -> Option<i32> {
     let first = args.first()?.to_str()?;
-    if !matches!(first, "audit" | "git-guard" | "gc") {
+    if !matches!(first, "audit" | "git-guard" | "gc" | "mcp-guard" | "ledger") {
         return None;
     }
     #[cfg(windows)]
@@ -20,6 +22,8 @@ pub fn try_run(args: &[OsString]) -> Option<i32> {
         "audit" => run_audit(&args[1..]),
         "git-guard" => run_git_guard(&args[1..]),
         "gc" => run_gc(&args[1..]),
+        "mcp-guard" => run_mcp_guard(&args[1..]),
+        "ledger" => run_ledger(&args[1..]),
         _ => unreachable!(),
     };
     Some(code)
@@ -141,6 +145,43 @@ fn run_git_guard(args: &[OsString]) -> i32 {
             if report.is_clean() {
                 0
             } else {
+                if hook {
+                    let repo_name = repo
+                        .canonicalize()
+                        .ok()
+                        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+                        .or_else(|| {
+                            repo.file_name()
+                                .and_then(|n| n.to_str())
+                                .filter(|n| !n.is_empty() && *n != ".")
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "repo".into());
+                    let categories: Vec<String> = report
+                        .findings
+                        .iter()
+                        .flat_map(|f| f.categories.split(','))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let timestamp_secs = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let event = aegis_gitguard::LastBlockEvent {
+                        timestamp_secs,
+                        repo_name,
+                        finding_count: report.findings.len(),
+                        categories,
+                    };
+                    let _ = aegis_gitguard::record_last_block(
+                        &aegis_gitguard::default_last_block_path(),
+                        &event,
+                    );
+                }
                 1
             }
         }
@@ -225,4 +266,139 @@ fn run_gc(args: &[OsString]) -> i32 {
         }
         0
     }
+}
+
+fn run_mcp_guard(args: &[OsString]) -> i32 {
+    let mut json = false;
+    let mut workspace: Option<PathBuf> = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--json") => json = true,
+            Some("--workspace") => {
+                let Some(val) = iter.next() else {
+                    eprintln!("aegis-dock mcp-guard: --workspace requires a path");
+                    return 2;
+                };
+                workspace = Some(PathBuf::from(val));
+            }
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock mcp-guard [--json] [--workspace PATH]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock mcp-guard: unknown argument");
+                return 2;
+            }
+        }
+    }
+    let report = aegis_mcp_guard::scan_default(workspace.as_deref());
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(out) => println!("{out}"),
+            Err(err) => {
+                eprintln!("aegis-dock mcp-guard: {err}");
+                return 2;
+            }
+        }
+        return 0;
+    }
+    println!(
+        "AegisDock MCP Guard: mcp_files={} skill_files={} high={} medium={} info={}",
+        report.scanned_mcp_files,
+        report.scanned_skill_files,
+        report.high_count,
+        report.medium_count,
+        report.info_count
+    );
+    for finding in &report.findings {
+        println!(
+            "[{:?}] {} | {} | {} | {} | {}",
+            finding.severity,
+            finding.rule_id,
+            finding.agent,
+            finding.target,
+            finding.where_path,
+            finding.detail
+        );
+    }
+    0
+}
+
+fn run_ledger(args: &[OsString]) -> i32 {
+    let mut days = 30u32;
+    let mut json = false;
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--days") => {
+                let Some(val) = iter
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<u32>().ok())
+                else {
+                    eprintln!("aegis-dock ledger: invalid --days value");
+                    return 2;
+                };
+                days = val.clamp(1, 365);
+            }
+            Some("--json") => json = true,
+            Some("--roots") => {
+                let Some(val) = iter.next() else {
+                    eprintln!("aegis-dock ledger: --roots requires a directory path");
+                    return 2;
+                };
+                roots.push(PathBuf::from(val));
+            }
+            Some("--help") | Some("-h") => {
+                println!("aegis-dock ledger [--days N] [--json] [--roots DIR]");
+                return 0;
+            }
+            _ => {
+                eprintln!("aegis-dock ledger: unknown argument");
+                return 2;
+            }
+        }
+    }
+    let report = aegis_ledger::analyze_default(days, &roots);
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(out) => println!("{out}"),
+            Err(err) => {
+                eprintln!("aegis-dock ledger: {err}");
+                return 2;
+            }
+        }
+        return 0;
+    }
+    println!(
+        "AegisDock Ledger ({}d): agents={} sessions={} turns={} tokens={}{} active_min={} thrash_alerts={}",
+        report.days,
+        report.by_agent.len(),
+        report.total_sessions,
+        report.total_turns,
+        report.total_tokens,
+        if report.has_estimated { " (incl. est.)" } else { "" },
+        report.active_minutes,
+        report.thrash_count
+    );
+    for ag in &report.by_agent {
+        println!(
+            "  {} | sessions={} turns={} tokens={}{} thrash={}",
+            ag.agent,
+            ag.sessions,
+            ag.turns,
+            ag.total_tokens,
+            if ag.estimated { " (est.)" } else { " (exact)" },
+            ag.thrash_count
+        );
+    }
+    for alert in &report.thrash_alerts {
+        println!(
+            "  [THRASH] {} | {} | {}",
+            alert.agent, alert.target, alert.summary
+        );
+    }
+    0
 }

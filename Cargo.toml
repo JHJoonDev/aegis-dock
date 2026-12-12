@@ -11,10 +11,12 @@ members = [
     "crates/aegis-audit",
     "crates/aegis-gitguard",
     "crates/aegis-gc",
+    "crates/aegis-mcp-guard",
+    "crates/aegis-ledger",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 

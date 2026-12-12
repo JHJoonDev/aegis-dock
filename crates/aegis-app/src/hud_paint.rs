@@ -1,9 +1,12 @@
-//! Pure Rust 2x-supersampled renderer for the Obsidian Shield HUD drawer (360x440 logical px).
+//! Pure Rust 2x-supersampled renderer for the Obsidian Shield HUD v0.3 drawer (380x516 logical px).
 
+use crate::command_bar::CommandBarState;
 use crate::graphics::Dib;
 use aegis_audit::{AuditReport, Severity};
 use aegis_gc::GcPlan;
 use aegis_gitguard::RepoGuardStatus;
+use aegis_ledger::LedgerReport;
+use aegis_mcp_guard::McpGuardReport;
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Transform};
 use windows::{
     core::*,
@@ -13,9 +16,9 @@ use windows::{
 const SS: f32 = 2.0;
 
 /// Logical width of the Obsidian Shield HUD panel.
-pub const HUD_WIDTH: f32 = 360.0;
+pub const HUD_WIDTH: f32 = 380.0;
 /// Logical height of the Obsidian Shield HUD panel.
-pub const HUD_HEIGHT: f32 = 440.0;
+pub const HUD_HEIGHT: f32 = 516.0;
 /// Shadow margin around the panel in logical pixels.
 pub const HUD_SHADOW: f32 = 16.0;
 
@@ -41,12 +44,16 @@ pub enum HudAction {
 /// Snapshot of live firewall state rendered into the native HUD drawer.
 #[derive(Debug, Clone)]
 pub struct HudSnapshot {
-    /// Latest 4-agent permission audit.
+    /// Latest 10-agent permission audit.
     pub audit: AuditReport,
+    /// Latest MCP server & local skill supply-chain scan.
+    pub mcp: McpGuardReport,
     /// Latest Git guard status across watched repositories.
     pub repos: Vec<RepoGuardStatus>,
     /// Latest session-safe cache GC dry-run plan.
     pub gc: GcPlan,
+    /// Latest 7-day local Agent Ledger summary.
+    pub ledger: LedgerReport,
     /// Optional status feedback line from the most recent HUD button click.
     pub status_line: String,
     /// Number of blocked secret leaks recorded in the last 7 days.
@@ -57,6 +64,7 @@ impl HudSnapshot {
     /// Collect a live read-only snapshot from the local machine.
     pub fn collect(config: &aegis_core::config::DockConfig) -> Self {
         let audit = aegis_audit::audit_default();
+        let mcp = aegis_mcp_guard::scan_default(None);
         let repos = config
             .firewall
             .watched_repos
@@ -70,10 +78,13 @@ impl HudSnapshot {
             config.firewall.gc_use_recycle_bin,
         );
         let gc = aegis_gc::plan_gc(&gc_opts);
+        let ledger = aegis_ledger::analyze_default(7, &[]);
         Self {
             audit,
+            mcp,
             repos,
             gc,
+            ledger,
             status_line: "Local-Only · Zero Telemetry · ESC to close".into(),
             leaks_7d: 0,
         }
@@ -84,6 +95,7 @@ impl HudSnapshot {
         use aegis_audit::AgentSummary;
         use aegis_gc::{ActiveSession, BusyStatus};
         use aegis_gitguard::HookState;
+        use aegis_ledger::AgentLedgerSummary;
         use std::path::PathBuf;
 
         let agents = vec![
@@ -127,6 +139,60 @@ impl HudSnapshot {
                 medium: usize::from(!armed_all),
                 info: 0,
             },
+            AgentSummary {
+                agent: "OpenCode".into(),
+                short_name: "OpenCode".into(),
+                detected: true,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
+            AgentSummary {
+                agent: "Devin".into(),
+                short_name: "Devin".into(),
+                detected: false,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
+            AgentSummary {
+                agent: "Windsurf".into(),
+                short_name: "Windsurf".into(),
+                detected: false,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
+            AgentSummary {
+                agent: "Cline".into(),
+                short_name: "Cline".into(),
+                detected: false,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
+            AgentSummary {
+                agent: "Roo Code".into(),
+                short_name: "Roo".into(),
+                detected: false,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
+            AgentSummary {
+                agent: "Aider / Continue".into(),
+                short_name: "Aider".into(),
+                detected: false,
+                status: Severity::Ok,
+                high: 0,
+                medium: 0,
+                info: 0,
+            },
         ];
         let repos = (1..=7)
             .map(|i| {
@@ -153,8 +219,16 @@ impl HudSnapshot {
                 high_count: 0,
                 medium_count: usize::from(!armed_all),
                 info_count: 0,
-                ok_count: 4,
+                ok_count: 5,
                 recent_guard_blocks_7d: 0,
+            },
+            mcp: McpGuardReport {
+                scanned_mcp_files: 3,
+                scanned_skill_files: 4,
+                high_count: 0,
+                medium_count: usize::from(!armed_all),
+                info_count: 0,
+                findings: vec![],
             },
             repos,
             gc: GcPlan {
@@ -176,6 +250,44 @@ impl HudSnapshot {
                 stage2_bytes: stage2,
                 total_bytes: stage1 + stage2,
                 protected_skips: 12,
+            },
+            ledger: LedgerReport {
+                days: 7,
+                total_sessions: 9,
+                total_turns: 142,
+                exact_tokens: 84_000,
+                estimated_tokens: 18_500,
+                total_tokens: 102_500,
+                has_estimated: true,
+                active_minutes: 185,
+                thrash_count: usize::from(!armed_all),
+                by_agent: vec![
+                    AgentLedgerSummary {
+                        agent: "Claude Code".into(),
+                        sessions: 5,
+                        turns: 88,
+                        exact_tokens: 84_000,
+                        estimated_tokens: 0,
+                        total_tokens: 84_000,
+                        estimated: false,
+                        active_minutes: 120,
+                        thrash_count: 0,
+                    },
+                    AgentLedgerSummary {
+                        agent: "Codex".into(),
+                        sessions: 4,
+                        turns: 54,
+                        exact_tokens: 0,
+                        estimated_tokens: 18_500,
+                        total_tokens: 18_500,
+                        estimated: true,
+                        active_minutes: 65,
+                        thrash_count: usize::from(!armed_all),
+                    },
+                ],
+                by_repo: vec![],
+                thrash_alerts: vec![],
+                heatmap: vec![],
             },
             status_line: if gc_cleaned {
                 "Stage 1 Cleaned · 310 MB moved to Recycle Bin".into()
@@ -227,13 +339,13 @@ impl HudLayout {
         };
 
         let buttons = vec![
-            btn(HudAction::Refresh, 294.0, 14.0, 24.0, 24.0),
-            btn(HudAction::OpenConsole, 322.0, 14.0, 24.0, 24.0),
-            btn(HudAction::InspectAudit, 250.0, 134.0, 86.0, 26.0),
-            btn(HudAction::ScanRepos, 24.0, 244.0, 148.0, 28.0),
-            btn(HudAction::ArmMissingRepos, 184.0, 244.0, 152.0, 28.0),
-            btn(HudAction::GcDryRun, 24.0, 366.0, 148.0, 28.0),
-            btn(HudAction::GcCleanSafe, 184.0, 366.0, 152.0, 28.0),
+            btn(HudAction::Refresh, 312.0, 14.0, 24.0, 24.0),
+            btn(HudAction::OpenConsole, 340.0, 14.0, 24.0, 24.0),
+            btn(HudAction::InspectAudit, 268.0, 166.0, 86.0, 26.0),
+            btn(HudAction::ScanRepos, 24.0, 286.0, 158.0, 28.0),
+            btn(HudAction::ArmMissingRepos, 194.0, 286.0, 162.0, 28.0),
+            btn(HudAction::GcDryRun, 24.0, 402.0, 158.0, 28.0),
+            btn(HudAction::GcCleanSafe, 194.0, 402.0, 162.0, 28.0),
         ];
 
         Self {
@@ -275,11 +387,46 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Format compact token counts (`920`, `48.5K`, `1.2M`).
+pub fn format_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// Format the 1-line 7-day Agent Ledger summary rendered in the HUD drawer.
+pub fn format_ledger_bar(ledger: &LedgerReport) -> String {
+    let active_agents = ledger.by_agent.len();
+    let tok_label = if ledger.has_estimated {
+        format!("Est. {} Tokens", format_tokens(ledger.total_tokens))
+    } else {
+        format!("{} Tokens", format_tokens(ledger.total_tokens))
+    };
+    format!(
+        "Active: {} Agents · {} · Thrash Alerts: {}",
+        active_agents, tok_label, ledger.thrash_count
+    )
+}
+
 /// Render the Obsidian Shield HUD drawer into a premultiplied RGBA pixmap.
 pub unsafe fn render(
     snapshot: &HudSnapshot,
     layout: &HudLayout,
     hovered: Option<HudAction>,
+) -> Result<Pixmap> {
+    render_with_command_bar(snapshot, layout, hovered, None)
+}
+
+/// Render the Obsidian Shield HUD drawer with optional native command bar state.
+pub unsafe fn render_with_command_bar(
+    snapshot: &HudSnapshot,
+    layout: &HudLayout,
+    hovered: Option<HudAction>,
+    command_bar: Option<&CommandBarState>,
 ) -> Result<Pixmap> {
     let sw = (layout.width as f32 * SS).round() as u32;
     let sh = (layout.height as f32 * SS).round() as u32;
@@ -307,7 +454,7 @@ pub unsafe fn render(
         &mut pix,
         "AEGISDOCK FIREWALL",
         12.5,
-        rect_rel(p, 40.0, 14.0, 156.0, 24.0, s),
+        rect_rel(p, 40.0, 14.0, 160.0, 24.0, s),
         text_primary,
         s,
         700,
@@ -316,15 +463,16 @@ pub unsafe fn render(
 
     // Global status pill
     let unarmed = snapshot.repos.iter().filter(|r| !r.protected).count();
-    let total_warn = snapshot.audit.medium_count + unarmed;
-    let (pill_label, pill_rgb) = if snapshot.audit.high_count > 0 {
-        (format!("● {} HIGH", snapshot.audit.high_count), risk_rgb)
+    let total_high = snapshot.audit.high_count + snapshot.mcp.high_count;
+    let total_warn = snapshot.audit.medium_count + snapshot.mcp.medium_count + unarmed;
+    let (pill_label, pill_rgb) = if total_high > 0 {
+        (format!("● {} HIGH", total_high), risk_rgb)
     } else if total_warn > 0 {
         (format!("● {} WARN", total_warn), warn_rgb)
     } else {
         ("● PROTECTED".into(), safe_rgb)
     };
-    let pill_rect = rect_rel(p, 200.0, 15.0, 88.0, 22.0, s);
+    let pill_rect = rect_rel(p, 206.0, 15.0, 96.0, 22.0, s);
     fill_rounded(
         &mut pix,
         pill_rect,
@@ -336,7 +484,7 @@ pub unsafe fn render(
     // Header icon buttons: Refresh & Settings Console
     draw_button(
         &mut pix,
-        rect_rel(p, 294.0, 14.0, 24.0, 24.0, s),
+        rect_rel(p, 312.0, 14.0, 24.0, 24.0, s),
         "↻",
         12.0,
         hovered == Some(HudAction::Refresh),
@@ -344,7 +492,7 @@ pub unsafe fn render(
     )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 322.0, 14.0, 24.0, 24.0, s),
+        rect_rel(p, 340.0, 14.0, 24.0, 24.0, s),
         "⚙",
         12.0,
         hovered == Some(HudAction::OpenConsole),
@@ -353,30 +501,113 @@ pub unsafe fn render(
 
     draw_divider(&mut pix, p.left() + 14.0 * s, p.top() + 48.0 * s, p.width() - 28.0 * s, s);
 
-    // Card 1: Agent Permissions (4 Agents)
-    let c1 = rect_rel(p, 14.0, 58.0, 332.0, 110.0, s);
+    // Native Mini Command Bar (y=54..82)
+    let cmd_rect = rect_rel(p, 14.0, 54.0, 352.0, 28.0, s);
+    let cmd_active = command_bar.is_some_and(|c| c.active || !c.input.is_empty());
+    fill_rounded(
+        &mut pix,
+        cmd_rect,
+        6.0 * s,
+        if cmd_active {
+            Color::from_rgba8(241, 243, 246, 95)
+        } else {
+            Color::from_rgba8(255, 255, 255, 24)
+        },
+    );
+    let cmd_inner = Rect::from_xywh(
+        cmd_rect.x() + s / SS,
+        cmd_rect.y() + s / SS,
+        cmd_rect.width() - 2.0 * s / SS,
+        cmd_rect.height() - 2.0 * s / SS,
+    )
+    .unwrap();
+    fill_rounded(&mut pix, cmd_inner, 5.0 * s, Color::from_rgba8(15, 18, 23, 255));
+    if let Some(bar) = command_bar.filter(|c| c.active || !c.input.is_empty()) {
+        let prompt = if bar.input.is_empty() {
+            "> Type 1-9 or /audit /mcp /arm /gc /ledger /settings".to_owned()
+        } else {
+            format!("> {}_", bar.input)
+        };
+        let prompt_rgb = if bar.input.is_empty() {
+            text_muted
+        } else {
+            text_primary
+        };
+        draw_text(
+            &mut pix,
+            &prompt,
+            11.0,
+            rect_rel(p, 22.0, 58.0, 232.0, 20.0, s),
+            prompt_rgb,
+            s,
+            500,
+            false,
+        )?;
+        if let Some(hint) = bar.suggestion() {
+            draw_text(
+                &mut pix,
+                &format!("Tab → {hint}"),
+                10.0,
+                rect_rel(p, 256.0, 58.0, 102.0, 20.0, s),
+                safe_rgb,
+                s,
+                600,
+                true,
+            )?;
+        }
+    } else {
+        draw_text(
+            &mut pix,
+            "> Ctrl+Shift+A · 1-9 launch · /audit /mcp /arm /gc /ledger",
+            10.0,
+            rect_rel(p, 22.0, 58.0, 336.0, 20.0, s),
+            text_muted,
+            s,
+            400,
+            false,
+        )?;
+    }
+
+    // Card 1: Agent Permissions (10 Agents)
+    let c1 = rect_rel(p, 14.0, 90.0, 352.0, 112.0, s);
     draw_card(&mut pix, c1, s);
+    let installed_cnt = snapshot.audit.agents.iter().filter(|a| a.detected).count();
+    let total_agents = snapshot.audit.agents.len().max(10);
     draw_text(
         &mut pix,
-        "AGENT PERMISSIONS (4 AGENTS)",
+        "AGENT PERMISSIONS (10 AGENTS)",
         10.0,
-        rect_rel(p, 26.0, 66.0, 260.0, 18.0, s),
+        rect_rel(p, 26.0, 98.0, 224.0, 18.0, s),
         text_muted,
         s,
         700,
         false,
     )?;
-    for (idx, ag) in snapshot.audit.agents.iter().take(4).enumerate() {
+    draw_text(
+        &mut pix,
+        &format!("{installed_cnt}/{total_agents} Installed"),
+        10.0,
+        rect_rel(p, 252.0, 98.0, 102.0, 18.0, s),
+        text_muted,
+        s,
+        600,
+        true,
+    )?;
+    let mut prioritized: Vec<&aegis_audit::AgentSummary> = snapshot.audit.agents.iter().collect();
+    prioritized.sort_by_key(|a| (a.high == 0, a.medium == 0, !a.detected));
+    for (idx, ag) in prioritized.into_iter().take(4).enumerate() {
         let col = (idx % 2) as f32;
         let row = (idx / 2) as f32;
-        let bx = 26.0 + col * 158.0;
-        let by = 88.0 + row * 24.0;
+        let bx = 26.0 + col * 168.0;
+        let by = 120.0 + row * 22.0;
         let (st_text, st_rgb) = if ag.high > 0 {
             (format!("{} HIGH", ag.high), risk_rgb)
         } else if ag.medium > 0 {
             (format!("{} MED", ag.medium), warn_rgb)
-        } else {
+        } else if ag.detected {
             ("OK".into(), safe_rgb)
+        } else {
+            ("N/A".into(), text_muted)
         };
         fill_circle(
             &mut pix,
@@ -388,8 +619,8 @@ pub unsafe fn render(
         draw_text(
             &mut pix,
             &ag.short_name,
-            12.0,
-            rect_rel(p, bx + 13.0, by, 72.0, 18.0, s),
+            11.5,
+            rect_rel(p, bx + 13.0, by, 78.0, 18.0, s),
             text_primary,
             s,
             500,
@@ -398,31 +629,51 @@ pub unsafe fn render(
         draw_text(
             &mut pix,
             &st_text,
-            11.0,
-            rect_rel(p, bx + 86.0, by, 62.0, 18.0, s),
+            10.5,
+            rect_rel(p, bx + 92.0, by, 66.0, 18.0, s),
             st_rgb,
             s,
             600,
             false,
         )?;
     }
+    let risk_summary = format!(
+        "Risks: {} HIGH · {} MED · {} OK",
+        snapshot.audit.high_count, snapshot.audit.medium_count, snapshot.audit.ok_count
+    );
+    draw_text(
+        &mut pix,
+        &risk_summary,
+        10.5,
+        rect_rel(p, 26.0, 170.0, 234.0, 18.0, s),
+        if snapshot.audit.high_count > 0 {
+            risk_rgb
+        } else if snapshot.audit.medium_count > 0 {
+            warn_rgb
+        } else {
+            text_muted
+        },
+        s,
+        500,
+        false,
+    )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 250.0, 134.0, 86.0, 26.0, s),
+        rect_rel(p, 268.0, 166.0, 86.0, 26.0, s),
         "Inspect →",
         11.0,
         hovered == Some(HudAction::InspectAudit),
         s,
     )?;
 
-    // Card 2: Git Secret Guard (Pre-Push)
-    let c2 = rect_rel(p, 14.0, 178.0, 332.0, 102.0, s);
+    // Card 2: Git & MCP Guard
+    let c2 = rect_rel(p, 14.0, 210.0, 352.0, 114.0, s);
     draw_card(&mut pix, c2, s);
     draw_text(
         &mut pix,
-        "GIT SECRET GUARD (PRE-PUSH)",
+        "GIT & MCP GUARD",
         10.0,
-        rect_rel(p, 26.0, 186.0, 260.0, 18.0, s),
+        rect_rel(p, 26.0, 218.0, 260.0, 18.0, s),
         text_muted,
         s,
         700,
@@ -448,16 +699,39 @@ pub unsafe fn render(
     draw_text(
         &mut pix,
         &repo_line,
-        12.5,
-        rect_rel(p, 26.0, 210.0, 308.0, 22.0, s),
+        12.0,
+        rect_rel(p, 26.0, 239.0, 328.0, 20.0, s),
         repo_color,
         s,
         600,
         false,
     )?;
+    let mcp_line = format!(
+        "MCP & Skills: {} HIGH · {} MED ({} files scanned)",
+        snapshot.mcp.high_count,
+        snapshot.mcp.medium_count,
+        snapshot.mcp.scanned_mcp_files + snapshot.mcp.scanned_skill_files
+    );
+    let mcp_color = if snapshot.mcp.high_count > 0 {
+        risk_rgb
+    } else if snapshot.mcp.medium_count > 0 {
+        warn_rgb
+    } else {
+        safe_rgb
+    };
+    draw_text(
+        &mut pix,
+        &mcp_line,
+        11.0,
+        rect_rel(p, 26.0, 260.0, 328.0, 18.0, s),
+        mcp_color,
+        s,
+        500,
+        false,
+    )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 24.0, 244.0, 148.0, 28.0, s),
+        rect_rel(p, 24.0, 286.0, 158.0, 28.0, s),
         "Scan Now",
         11.5,
         hovered == Some(HudAction::ScanRepos),
@@ -465,7 +739,7 @@ pub unsafe fn render(
     )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 184.0, 244.0, 152.0, 28.0, s),
+        rect_rel(p, 194.0, 286.0, 162.0, 28.0, s),
         "Arm Missing Repos",
         11.5,
         hovered == Some(HudAction::ArmMissingRepos),
@@ -473,13 +747,13 @@ pub unsafe fn render(
     )?;
 
     // Card 3: Session-Safe Cache GC
-    let c3 = rect_rel(p, 14.0, 290.0, 332.0, 112.0, s);
+    let c3 = rect_rel(p, 14.0, 332.0, 352.0, 110.0, s);
     draw_card(&mut pix, c3, s);
     draw_text(
         &mut pix,
         "SESSION-SAFE CACHE GC",
         10.0,
-        rect_rel(p, 26.0, 298.0, 260.0, 18.0, s),
+        rect_rel(p, 26.0, 340.0, 260.0, 18.0, s),
         text_muted,
         s,
         700,
@@ -493,8 +767,8 @@ pub unsafe fn render(
     draw_text(
         &mut pix,
         &gc_line,
-        12.0,
-        rect_rel(p, 26.0, 319.0, 308.0, 20.0, s),
+        11.5,
+        rect_rel(p, 26.0, 359.0, 328.0, 18.0, s),
         text_primary,
         s,
         600,
@@ -514,8 +788,8 @@ pub unsafe fn render(
     draw_text(
         &mut pix,
         &lock_text,
-        11.0,
-        rect_rel(p, 26.0, 341.0, 308.0, 18.0, s),
+        10.5,
+        rect_rel(p, 26.0, 379.0, 328.0, 18.0, s),
         lock_rgb,
         s,
         500,
@@ -523,7 +797,7 @@ pub unsafe fn render(
     )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 24.0, 366.0, 148.0, 28.0, s),
+        rect_rel(p, 24.0, 402.0, 158.0, 28.0, s),
         "Dry-Run Preview",
         11.5,
         hovered == Some(HudAction::GcDryRun),
@@ -531,19 +805,49 @@ pub unsafe fn render(
     )?;
     draw_button(
         &mut pix,
-        rect_rel(p, 184.0, 366.0, 152.0, 28.0, s),
+        rect_rel(p, 194.0, 402.0, 162.0, 28.0, s),
         "Clean Safe Cache",
         11.5,
         hovered == Some(HudAction::GcCleanSafe),
         s,
     )?;
 
+    // Bar 4: AGENT LEDGER (7D) 1-line summary bar
+    let c4 = rect_rel(p, 14.0, 450.0, 352.0, 34.0, s);
+    draw_card(&mut pix, c4, s);
+    draw_text(
+        &mut pix,
+        "LEDGER 7D",
+        9.5,
+        rect_rel(p, 24.0, 458.0, 68.0, 18.0, s),
+        text_muted,
+        s,
+        700,
+        false,
+    )?;
+    let ledger_summary = format_ledger_bar(&snapshot.ledger);
+    let ledger_rgb = if snapshot.ledger.thrash_count > 0 {
+        warn_rgb
+    } else {
+        text_primary
+    };
+    draw_text(
+        &mut pix,
+        &ledger_summary,
+        10.5,
+        rect_rel(p, 92.0, 458.0, 264.0, 18.0, s),
+        ledger_rgb,
+        s,
+        600,
+        false,
+    )?;
+
     // Footer status line
     draw_text(
         &mut pix,
         &snapshot.status_line,
-        10.5,
-        rect_rel(p, 16.0, 412.0, 328.0, 18.0, s),
+        10.0,
+        rect_rel(p, 16.0, 491.0, 348.0, 18.0, s),
         text_muted,
         s,
         400,
@@ -815,6 +1119,56 @@ unsafe fn draw_text(
     Ok(())
 }
 
+/// Draw a compact monochrome 2-second blocked-push banner directly onto the dock pixmap (no WebView2).
+pub unsafe fn draw_blocked_banner(
+    pix: &mut Pixmap,
+    rect: Rect,
+    message: &str,
+    scale: f32,
+    opacity: f32,
+) {
+    let alpha = opacity.clamp(0.0, 1.0);
+    if alpha <= 0.01 {
+        return;
+    }
+    let border_a = (44.0 * alpha).round() as u8;
+    let fill_a = (242.0 * alpha).round() as u8;
+    let dot_a = (255.0 * alpha).round() as u8;
+    fill_rounded(pix, rect, 8.0 * scale, Color::from_rgba8(255, 255, 255, border_a));
+    if let Some(inner) = Rect::from_xywh(
+        rect.x() + 1.0,
+        rect.y() + 1.0,
+        (rect.width() - 2.0).max(1.0),
+        (rect.height() - 2.0).max(1.0),
+    ) {
+        fill_rounded(pix, inner, 7.0 * scale, Color::from_rgba8(11, 13, 16, fill_a));
+    }
+    fill_circle(
+        pix,
+        rect.left() + 14.0 * scale,
+        rect.top() + rect.height() / 2.0,
+        3.5 * scale,
+        Color::from_rgba8(239, 68, 68, dot_a),
+    );
+    if let Some(text_rect) = Rect::from_xywh(
+        rect.left() + 24.0 * scale,
+        rect.top(),
+        (rect.width() - 32.0 * scale).max(1.0),
+        rect.height(),
+    ) {
+        let _ = draw_text(
+            pix,
+            message,
+            10.5,
+            text_rect,
+            [241, 243, 246],
+            scale,
+            600,
+            false,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -822,9 +1176,36 @@ mod tests {
     #[test]
     fn hud_renders_obsidian_shield_drawer_with_valid_hitboxes() {
         let snap = HudSnapshot::synthetic_demo(false, false);
+        assert_eq!(snap.audit.agents.len(), 10);
         let layout = HudLayout::compute(1.0);
         assert_eq!(layout.buttons.len(), 7);
+        for btn in &layout.buttons {
+            let cx = ((btn.rect.left() + btn.rect.right()) / 2.0) as i32;
+            let cy = ((btn.rect.top() + btn.rect.bottom()) / 2.0) as i32;
+            assert_eq!(layout.hit(POINT { x: cx, y: cy }), Some(btn.action));
+        }
         let pix = unsafe { render(&snap, &layout, Some(HudAction::ArmMissingRepos)).unwrap() };
+        assert_eq!(pix.width(), layout.width as u32);
+        assert_eq!(pix.height(), layout.height as u32);
+        assert!(pix.data().iter().any(|&b| b > 0));
+    }
+
+    #[test]
+    fn hud_renders_active_command_bar_and_seven_day_ledger_summary() {
+        let snap = HudSnapshot::synthetic_demo(false, false);
+        let summary = format_ledger_bar(&snap.ledger);
+        assert!(summary.contains("Active: 2 Agents"));
+        assert!(summary.contains("Est. 102.5K Tokens"));
+        assert!(summary.contains("Thrash Alerts: 1"));
+
+        let mut bar = CommandBarState::new(true);
+        bar.push_char('/');
+        bar.push_char('l');
+        bar.push_char('e');
+        let layout = HudLayout::compute(1.5);
+        let pix = unsafe {
+            render_with_command_bar(&snap, &layout, None, Some(&bar)).unwrap()
+        };
         assert_eq!(pix.width(), layout.width as u32);
         assert_eq!(pix.height(), layout.height as u32);
         assert!(pix.data().iter().any(|&b| b > 0));

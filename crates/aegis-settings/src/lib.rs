@@ -970,4 +970,40 @@ mod tests {
             Some("Ctrl+Alt+R".into())
         );
     }
+
+    #[test]
+    fn firewall_v03_fields_round_trip_and_clamp_ledger_days() {
+        let mut state = TestState::new();
+        assert!(state.0.config.firewall.block_billing_media_api);
+        assert!(state.0.config.firewall.block_model_weights);
+        assert_eq!(state.0.config.firewall.ledger_days, 30);
+
+        state
+            .0
+            .handle(Message::Set {
+                path: "firewall.block_billing_media_api".into(),
+                value: false.into(),
+            })
+            .unwrap();
+        state
+            .0
+            .handle(Message::Set {
+                path: "firewall.block_model_weights".into(),
+                value: false.into(),
+            })
+            .unwrap();
+        state
+            .0
+            .handle(Message::Set {
+                path: "firewall.ledger_days".into(),
+                value: 180.into(),
+            })
+            .unwrap();
+        state.0.flush(true).unwrap();
+
+        let stored = DockConfig::load(&state.0.path).unwrap();
+        assert!(!stored.firewall.block_billing_media_api);
+        assert!(!stored.firewall.block_model_weights);
+        assert_eq!(stored.firewall.ledger_days, 90);
+    }
 }

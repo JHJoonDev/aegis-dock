@@ -25,7 +25,7 @@ use windows::{
 };
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
-const PAGES: [&str; 11] = [
+const PAGES: [&str; 13] = [
     "general",
     "icons",
     "position",
@@ -35,8 +35,10 @@ const PAGES: [&str; 11] = [
     "items",
     "import",
     "fw-audit",
+    "fw-mcp",
     "fw-gitguard",
     "fw-gc",
+    "fw-ledger",
 ];
 
 fn native_title(config: &DockConfig) -> &'static str {
@@ -116,6 +118,7 @@ fn is_allowed_hardening_action(action: &aegis_audit::HardeningAction) -> bool {
 
 fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option<String>) -> Value {
     let audit = aegis_audit::audit_default();
+    let mcp = aegis_mcp_guard::scan_default(None);
     let repos: Vec<_> = state
         .config
         .firewall
@@ -130,12 +133,15 @@ fn firewall_snapshot(state: &SettingsState, include_stage2: bool, notice: Option
         state.config.firewall.gc_use_recycle_bin,
     );
     let gc = aegis_gc::plan_gc(&gc_opts);
+    let ledger = aegis_ledger::analyze_default(state.config.firewall.ledger_days, &[]);
     json!({
         "kind": "firewall",
         "data": {
             "audit": audit,
+            "mcp": mcp,
             "repos": repos,
             "gc": gc,
+            "ledger": ledger,
             "notice": notice,
         }
     })

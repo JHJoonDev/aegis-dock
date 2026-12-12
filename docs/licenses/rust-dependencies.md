@@ -5,6 +5,23 @@ Includes resolved optional and target-specific packages; not all are linked into
 License expressions are package metadata, not a relicensing of those dependencies.
 Full upstream notices collected from the downloaded package archives: [rust-licenses.txt](rust-licenses.txt).
 
+> **v0.3.0 Delta**: Added internal first-party workspace crates `aegis-mcp-guard` (`0.3.0`, `MIT`) and `aegis-ledger` (`0.3.0`, `MIT`). Zero external third-party crates were added; `GPL` / `AGPL` dependencies: `0`.
+
+| Workspace Crate | Version | Declared license |
+|---|---|---|
+| `aegis-core` | 0.3.0 | MIT |
+| `aegis-compat` | 0.3.0 | MIT |
+| `aegis-win` | 0.3.0 | MIT |
+| `aegis-fonts` | 0.3.0 | MIT |
+| `aegis-themes` | 0.3.0 | MIT |
+| `aegis-audit` | 0.3.0 | MIT |
+| `aegis-gitguard` | 0.3.0 | MIT |
+| `aegis-gc` | 0.3.0 | MIT |
+| `aegis-mcp-guard` | 0.3.0 | MIT |
+| `aegis-ledger` | 0.3.0 | MIT |
+| `aegis-app` | 0.3.0 | MIT |
+| `aegis-settings` | 0.3.0 | MIT |
+
 | Package | Version | Declared license |
 |---|---|---|
 | [adler2](https://crates.io/crates/adler2/2.0.1) | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |

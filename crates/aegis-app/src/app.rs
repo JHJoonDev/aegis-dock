@@ -48,6 +48,8 @@ pub struct App {
     pub leave_at: u64,
     edge_since: Option<u64>,
     pub bounce: Option<(u64, u64)>,
+    pub last_seen_block_ts: u64,
+    pub blocked_toast: Option<(String, u64)>,
     pub processes: Vec<(u64, HANDLE)>,
     pub tray: crate::tray::Tray,
     pub desktop: crate::desktop::Desktop,
@@ -73,6 +75,11 @@ impl App {
             180
         };
         let alternate_icons = crate::shell::alternate_icons(&config);
+        let last_seen_block_ts = aegis_gitguard::read_last_block(
+            &aegis_gitguard::default_last_block_path(),
+        )
+        .map(|ev| ev.timestamp_secs)
+        .unwrap_or(0);
         Self {
             saved: config.clone(),
             config,
@@ -104,6 +111,8 @@ impl App {
             leave_at: 0,
             edge_since: None,
             bounce: None,
+            last_seen_block_ts,
+            blocked_toast: None,
             processes: vec![],
             tray: crate::tray::Tray::default(),
             desktop: crate::desktop::Desktop::default(),
@@ -999,6 +1008,48 @@ impl App {
                 );
             }
         }
+        if let Some((ref message, started)) = self.blocked_toast {
+            let elapsed = time.saturating_sub(started);
+            if elapsed < 2000 {
+                let mut anim_enabled: BOOL = BOOL(1);
+                let _ = SystemParametersInfoW(
+                    SPI_GETCLIENTAREAANIMATION,
+                    0,
+                    Some((&mut anim_enabled as *mut BOOL).cast()),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                );
+                let reduced_motion = !anim_enabled.as_bool();
+                let (slide_offset, opacity) = if reduced_motion {
+                    (0.0_f32, 1.0_f32)
+                } else {
+                    let enter = (elapsed as f32 / 180.0).clamp(0.0, 1.0);
+                    let exit = if elapsed > 1780 {
+                        ((2000 - elapsed) as f32 / 220.0).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    ((1.0 - enter) * 14.0 * self.scale, enter.min(exit))
+                };
+                let banner_w = (336.0 * self.scale).min((self.width as f32 - 12.0).max(120.0));
+                let banner_h = 28.0 * self.scale;
+                let banner_x = ((self.width as f32 - banner_w) / 2.0).max(4.0);
+                let base_y = self
+                    .panel_bounds
+                    .map(|r| (r.top() - banner_h - 10.0 * self.scale).max(4.0))
+                    .unwrap_or(4.0);
+                if let Some(banner_rect) =
+                    Rect::from_xywh(banner_x, base_y + slide_offset, banner_w, banner_h)
+                {
+                    crate::hud_paint::draw_blocked_banner(
+                        &mut pix,
+                        banner_rect,
+                        message,
+                        self.scale,
+                        opacity,
+                    );
+                }
+            }
+        }
         Ok(pix)
     }
 
@@ -1101,12 +1152,20 @@ impl App {
         {
             self.bounce = None;
         }
+        if self
+            .blocked_toast
+            .as_ref()
+            .is_some_and(|(_, start)| time.saturating_sub(*start) >= 2000)
+        {
+            self.blocked_toast = None;
+        }
         if let Err(e) = self.draw() {
             eprintln!("render: {e}");
         }
         if self.zoom.done(time)
             && self.hide.done(time)
             && self.bounce.is_none()
+            && self.blocked_toast.is_none()
             && self.drag.is_none()
             && !self.reflow.active(time)
         {
@@ -1194,6 +1253,21 @@ impl App {
         });
         if count != self.processes.len() {
             let _ = self.draw();
+        }
+        if let Some(ev) =
+            aegis_gitguard::read_last_block(&aegis_gitguard::default_last_block_path())
+        {
+            if ev.timestamp_secs > self.last_seen_block_ts {
+                self.last_seen_block_ts = ev.timestamp_secs;
+                self.blocked_toast = Some((
+                    "SHIELD BLOCKED: Pre-push leak prevented (redacted)".into(),
+                    now(self.start),
+                ));
+                if !self.hwnd.0.is_null() {
+                    SetTimer(self.hwnd, 1, 16, None);
+                    let _ = self.draw();
+                }
+            }
         }
         let modified = std::fs::metadata(&self.path)
             .and_then(|m| m.modified())

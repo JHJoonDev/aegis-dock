@@ -423,7 +423,10 @@ pub unsafe fn apply_menu(app: &mut App, command: u32, selected_item: Option<Dock
             changed = false;
             let mut at = POINT::default();
             let _ = GetCursorPos(&mut at);
-            app.pending_action = Some(crate::actions::Request::FirewallHud { at });
+            app.pending_action = Some(crate::actions::Request::FirewallHud {
+                at,
+                focus_command_bar: false,
+            });
         }
         10 => app.config.edge = Edge::Bottom,
         11 => app.config.edge = Edge::Top,

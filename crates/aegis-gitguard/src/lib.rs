@@ -89,8 +89,12 @@ impl ScanReport {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Optional repository-local `.sanitize.json` ruleset.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct SanitizePolicy {
     /// Case-insensitive path substrings to block.
@@ -99,6 +103,73 @@ pub struct SanitizePolicy {
     pub forbidden_phrases: Vec<String>,
     /// Path substrings where upstream license emails are exempt.
     pub email_exempt_paths: Vec<String>,
+    /// Block paid Gemini image/video media API misuse (`GEMINI_MEDIA_API_FORBIDDEN`).
+    #[serde(default = "default_true")]
+    pub block_billing_media_api: bool,
+    /// Block accidental staging of large AI model weights (`.gguf`, `.safetensors`, `.onnx`, `.pt`, `.pth`, `.tflite`, `.task`).
+    #[serde(default = "default_true")]
+    pub block_model_weights: bool,
+}
+
+impl Default for SanitizePolicy {
+    fn default() -> Self {
+        Self {
+            forbidden_paths: Vec::new(),
+            forbidden_phrases: Vec::new(),
+            email_exempt_paths: Vec::new(),
+            block_billing_media_api: true,
+            block_model_weights: true,
+        }
+    }
+}
+
+/// Redacted summary of the most recent `aegis-gitguard` push block event (zero secrets/paths).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LastBlockEvent {
+    /// Unix epoch timestamp in seconds when the push was blocked.
+    pub timestamp_secs: u64,
+    /// Short repository folder name (never a full personal local path).
+    pub repo_name: String,
+    /// Total number of redacted finding groups that triggered the block.
+    pub finding_count: usize,
+    /// Sorted, deduplicated rule categories (e.g. `["gemini-media-api", "secret"]`).
+    pub categories: Vec<String>,
+}
+
+/// Return the default `%APPDATA%\AegisDock\last-block.json` path for recent block notifications.
+pub fn default_last_block_path() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join(".config")
+        });
+    base.join("AegisDock").join("last-block.json")
+}
+
+/// Persist a redacted [`LastBlockEvent`] atomically so the Shield HUD can display a toast.
+pub fn record_last_block(path: &Path, event: &LastBlockEvent) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("create last-block dir: {e}"))?;
+    }
+    let payload =
+        serde_json::to_string_pretty(event).map_err(|e| format!("encode last-block: {e}"))?;
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    fs::write(&tmp, payload).map_err(|e| format!("write temp last-block: {e}"))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("replace last-block: {e}")
+    })
+}
+
+/// Read the most recently recorded [`LastBlockEvent`], returning `None` if absent or malformed.
+pub fn read_last_block(path: &Path) -> Option<LastBlockEvent> {
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 impl SanitizePolicy {
@@ -377,10 +448,12 @@ pub fn inspect_path_rules(path: &str, policy: &SanitizePolicy) -> BTreeSet<&'sta
         if matches!(ext, "pem" | "key" | "reg") {
             hits.insert("credential-file");
         }
-        if matches!(
-            ext,
-            "tflite" | "task" | "gguf" | "onnx" | "safetensors" | "pt"
-        ) {
+        if policy.block_model_weights
+            && matches!(
+                ext,
+                "tflite" | "task" | "gguf" | "onnx" | "safetensors" | "pt" | "pth"
+            )
+        {
             hits.insert("model-binary");
         }
     }
@@ -405,7 +478,7 @@ pub fn inspect_text_rules(text: &str, policy: &SanitizePolicy) -> BTreeSet<&'sta
     if contains_secret_token(text) {
         hits.insert("secret");
     }
-    if contains_forbidden_gemini_media_api(text) {
+    if policy.block_billing_media_api && contains_forbidden_gemini_media_api(text) {
         hits.insert("gemini-media-api");
     }
     let lower = text.to_ascii_lowercase();
@@ -908,6 +981,41 @@ pub fn scan_range(repo: &Path, range: &str) -> Result<ScanReport, String> {
     scan_resolved_ranges(repo, &[resolved])
 }
 
+fn resolve_new_branch_fallback(repo: &Path, local: &str) -> String {
+    for base_ref in [
+        "origin/main",
+        "origin/master",
+        "origin/HEAD",
+        "main",
+        "master",
+    ] {
+        let Ok(out) = run_git(repo, &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")])
+        else {
+            continue;
+        };
+        let base_oid = String::from_utf8_lossy(&out).trim().to_owned();
+        if !is_valid_oid(&base_oid) || base_oid.eq_ignore_ascii_case(local) {
+            continue;
+        }
+        let range = format!("{base_oid}..{local}");
+        if let Ok(cnt_out) = run_git(repo, &["rev-list", "--count", &range]) {
+            let count: usize = String::from_utf8_lossy(&cnt_out)
+                .trim()
+                .parse()
+                .unwrap_or(0);
+            if count > 0 {
+                return range;
+            }
+        }
+        return local.to_owned();
+    }
+    local.to_owned()
+}
+
+fn object_exists_locally(repo: &Path, oid: &str) -> bool {
+    run_git(repo, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_ok()
+}
+
 /// Parse Git `pre-push` stdin ref updates and scan all outgoing commits fail-closed.
 pub fn run_pre_push_hook(repo: &Path, stdin_text: &str) -> Result<ScanReport, String> {
     let mut ranges = Vec::new();
@@ -924,8 +1032,8 @@ pub fn run_pre_push_hook(repo: &Path, stdin_text: &str) -> Result<ScanReport, St
         if local.bytes().all(|b| b == b'0') {
             continue;
         }
-        if remote.bytes().all(|b| b == b'0') {
-            ranges.push(local.to_owned());
+        if remote.bytes().all(|b| b == b'0') || !object_exists_locally(repo, remote) {
+            ranges.push(resolve_new_branch_fallback(repo, local));
         } else {
             ranges.push(format!("{remote}..{local}"));
         }
@@ -1086,5 +1194,201 @@ mod tests {
             "gen-3.0' });"
         );
         assert!(inspect_text_rules(js_media, &policy).contains("gemini-media-api"));
+    }
+
+    fn git_commit(repo: &Path, filename: &str, content: &str, msg: &str) -> String {
+        fs::write(repo.join(filename), content).unwrap();
+        assert!(Command::new("git")
+            .args(["add", filename])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", msg])
+            .current_dir(repo)
+            .status()
+            .unwrap()
+            .success());
+        let out = run_git(repo, &["rev-parse", "HEAD"]).unwrap();
+        String::from_utf8_lossy(&out).trim().to_owned()
+    }
+
+    #[test]
+    fn policy_defaults_enable_billing_media_and_model_weight_shields() {
+        let policy = SanitizePolicy::default();
+        assert!(policy.block_billing_media_api);
+        assert!(policy.block_model_weights);
+
+        let parsed: SanitizePolicy = serde_json::from_str("{}").unwrap();
+        assert!(parsed.block_billing_media_api);
+        assert!(parsed.block_model_weights);
+    }
+
+    #[test]
+    fn blocks_all_seven_model_weight_extensions_when_enabled() {
+        let policy = SanitizePolicy::default();
+        for ext in ["gguf", "safetensors", "onnx", "pt", "pth", "tflite", "task"] {
+            let path = format!("weights/model.{ext}");
+            assert!(
+                inspect_path_rules(&path, &policy).contains("model-binary"),
+                "{path} must be blocked"
+            );
+        }
+    }
+
+    #[test]
+    fn respects_block_model_weights_false_override() {
+        let policy = SanitizePolicy {
+            block_model_weights: false,
+            ..SanitizePolicy::default()
+        };
+        assert!(!inspect_path_rules("weights/model.gguf", &policy).contains("model-binary"));
+        assert!(!inspect_path_rules("weights/model.pth", &policy).contains("model-binary"));
+    }
+
+    #[test]
+    fn respects_block_billing_media_api_false_override() {
+        let policy = SanitizePolicy {
+            block_billing_media_api: false,
+            ..SanitizePolicy::default()
+        };
+        let media = format!(
+            "https://{}.{}/v1beta/models/{}4.0:predict",
+            "generativelanguage",
+            "googleapis.com",
+            concat!("ima", "gen-")
+        );
+        assert!(!inspect_text_rules(&media, &policy).contains("gemini-media-api"));
+    }
+
+    #[test]
+    fn pre_push_hook_new_branch_all_zeros_falls_back_to_main_base() {
+        let repo = temp_repo();
+        let _ = Command::new("git")
+            .args(["checkout", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .status();
+        let _base_sha = git_commit(&repo, "base.txt", "clean base\n", "init main");
+
+        assert!(Command::new("git")
+            .args(["checkout", "-q", "-b", "feat-new"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let tip_sha = git_commit(&repo, "feat.txt", "clean feature\n", "add feature");
+        let zeros = "0".repeat(40);
+        let stdin = format!("refs/heads/feat-new {tip_sha} refs/heads/feat-new {zeros}\n");
+
+        let report = run_pre_push_hook(&repo, &stdin).unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.checked_commits, 1);
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn pre_push_hook_missing_remote_oid_falls_back_cleanly_without_error() {
+        let repo = temp_repo();
+        let _ = Command::new("git")
+            .args(["checkout", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .status();
+        let _base_sha = git_commit(&repo, "base.txt", "clean\n", "base");
+        assert!(Command::new("git")
+            .args(["checkout", "-q", "-b", "topic"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let tip_sha = git_commit(&repo, "topic.txt", "ok\n", "topic");
+        let missing_remote = "a".repeat(40);
+        let stdin = format!("refs/heads/topic {tip_sha} refs/heads/topic {missing_remote}\n");
+
+        let report = run_pre_push_hook(&repo, &stdin).unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.checked_commits, 1);
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn pre_push_hook_new_branch_with_no_default_ref_scans_all_reachable_commits() {
+        let repo = temp_repo();
+        let _ = Command::new("git")
+            .args(["checkout", "-q", "-b", "orphan-only"])
+            .current_dir(&repo)
+            .status();
+        let _c1 = git_commit(&repo, "a.txt", "ok\n", "c1");
+        let c2 = git_commit(&repo, "b.txt", "ok2\n", "c2");
+        let zeros = "0".repeat(40);
+        let stdin = format!("refs/heads/orphan-only {c2} refs/heads/orphan-only {zeros}\n");
+
+        let report = run_pre_push_hook(&repo, &stdin).unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.checked_commits, 2);
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn pre_push_hook_new_branch_equal_to_main_still_scans_commit_without_panic() {
+        let repo = temp_repo();
+        let _ = Command::new("git")
+            .args(["checkout", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .status();
+        let tip = git_commit(&repo, "a.txt", "clean\n", "init");
+        let zeros = "0".repeat(40);
+        let stdin = format!("refs/heads/main {tip} refs/heads/main {zeros}\n");
+
+        let report = run_pre_push_hook(&repo, &stdin).unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.checked_commits, 1);
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn pre_push_hook_ignores_branch_deletion_lines() {
+        let repo = temp_repo();
+        let tip = git_commit(&repo, "a.txt", "clean\n", "init");
+        let zeros = "0".repeat(40);
+        let stdin = format!("(delete) {zeros} refs/heads/old {tip}\n");
+
+        let report = run_pre_push_hook(&repo, &stdin).unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.checked_commits, 0);
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn record_and_read_last_block_event_roundtrip_redacted() {
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("aegis-lastblock-test-{}-{id}", std::process::id()));
+        let path = dir.join("last-block.json");
+        assert!(read_last_block(&path).is_none());
+
+        let event = LastBlockEvent {
+            timestamp_secs: 1_781_524_800,
+            repo_name: "demo-repo".into(),
+            finding_count: 2,
+            categories: vec!["gemini-media-api".into(), "secret".into()],
+        };
+        record_last_block(&path, &event).unwrap();
+        let loaded = read_last_block(&path).unwrap();
+        assert_eq!(loaded, event);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn default_last_block_path_ends_with_aegisdock_last_block_json() {
+        let p = default_last_block_path();
+        assert_eq!(
+            p.file_name().and_then(|n| n.to_str()),
+            Some("last-block.json")
+        );
+        assert_eq!(
+            p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()),
+            Some("AegisDock")
+        );
     }
 }

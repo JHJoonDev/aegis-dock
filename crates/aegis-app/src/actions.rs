@@ -20,6 +20,7 @@ pub enum Request {
     },
     FirewallHud {
         at: POINT,
+        focus_command_bar: bool,
     },
 }
 
@@ -36,14 +37,16 @@ pub enum Prepared {
     },
     FirewallHud {
         at: POINT,
-        config: aegis_core::config::DockConfig,
+        config: Box<aegis_core::config::DockConfig>,
         path: std::path::PathBuf,
+        focus_command_bar: bool,
     },
 }
 
 pub enum Outcome {
     Menu(u32, Option<DockItem>),
     Window(DockItem, HWND),
+    LaunchItemIndex(usize),
     Cancelled,
 }
 
@@ -85,10 +88,14 @@ pub unsafe fn prepare(app: &mut crate::app::App, request: Request) -> Option<Pre
             model,
             selected,
         }),
-        Request::FirewallHud { at } => Some(Prepared::FirewallHud {
+        Request::FirewallHud {
             at,
-            config: app.config.clone(),
+            focus_command_bar,
+        } => Some(Prepared::FirewallHud {
+            at,
+            config: Box::new(app.config.clone()),
             path: app.path.clone(),
+            focus_command_bar,
         }),
         Request::Item { at, item, preview } => {
             let current = app.config.items.iter().find(|entry| entry.id == item.id)?;
@@ -189,12 +196,19 @@ impl Prepared {
                     }
                 }
             }
-            Self::FirewallHud { at, config, path } => {
-                if let Err(error) = crate::hud::show(owner, at, config, path, scale) {
+            Self::FirewallHud {
+                at,
+                config,
+                path,
+                focus_command_bar,
+            } => match crate::hud::show(owner, at, *config, path, scale, focus_command_bar) {
+                Ok(Some(idx)) => Outcome::LaunchItemIndex(idx),
+                Ok(None) => Outcome::Cancelled,
+                Err(error) => {
                     eprintln!("firewall hud: {error}");
+                    Outcome::Cancelled
                 }
-                Outcome::Cancelled
-            }
+            },
         }
     }
 }
@@ -220,6 +234,20 @@ pub unsafe fn apply(app: &mut crate::app::App, outcome: Outcome) {
                         eprintln!("activate selected window: {error}");
                     }
                 }
+            }
+        }
+        Outcome::LaunchItemIndex(idx) => {
+            if let Some(item) = app
+                .config
+                .items
+                .iter()
+                .filter(|entry| {
+                    matches!(entry.kind, aegis_core::config::ItemKind::Shortcut { .. })
+                })
+                .nth(idx)
+                .cloned()
+            {
+                crate::input::launch(app, &item);
             }
         }
         Outcome::Cancelled => {}

@@ -7,7 +7,7 @@
     <a href="README.ko.md"><strong>한국어</strong></a>
   </p>
   <p>
-    <em>순수 Rust + Win32 네이티브 독에 Claude Code · Codex · Cursor · Antigravity(agy) 권한 감사, Git 시크릿 차단 가드, 활성 세션 보호 캐시 정리를 통합한 100% 오프라인 · 무텔레메트리 오픈소스 도구입니다.</em>
+    <em>순수 Rust + Win32 네이티브 독에 10대 AI 코딩 에이전트(Claude Code · Codex · Cursor · Antigravity · OpenCode · Devin · Windsurf · Cline · Roo Code · Aider/Continue) 권한 감사, MCP·스킬 공급망 스캐너, Git 시크릿·과금 차단 가드, 활성 세션 보호 캐시 정리, 내장 에이전트 원장(`AgentLedger`)을 통합한 100% 오프라인 · 무텔레메트리 오픈소스 도구입니다.</em>
   </p>
   <p>
     <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10초 데모 영상" />
@@ -26,24 +26,32 @@
 | 유휴 Private Memory `< 5 MB` (실측: **2.73 MB**) | ✓ | — | ✓ |
 | 네트워크 리스너 0개 · 무텔레메트리 | ✓ | — | ✓ |
 | 네이티브 Win32 독 + 모노크롬 방패 HUD (독 본체 WebView2 없음) | ✓ | — | — |
-| 4대 AI 에이전트 읽기 전용 권한 감사 (Claude / Codex / Cursor / agy) | ✓ | — | — |
-| 값 비노출(Redacted) `pre-push` Git 시크릿 가드 (`aegis-gitguard`) | ✓ | — | ✓ |
+| 10대 AI 에이전트 읽기 전용 권한 감사 (Claude / Codex / Cursor / agy / OpenCode / Devin / Windsurf / Cline / Roo / Aider) | ✓ | — | — |
+| 오프라인 MCP &amp; 스킬 공급망 스캐너 (`aegis-mcp-guard`) | ✓ | — | — |
+| 값 비노출(Redacted) `pre-push` Git 시크릿·과금 API·모델 가중치 가드 (`aegis-gitguard`) | ✓ | — | ✓ |
 | 활성 세션 자동 잠금 캐시 정리 (`aegis-gc`) | ✓ | — | — |
+| 내장 멀티 에이전트 토큰 원장·30일 히트맵·스래시 루프 탐지 (`aegis-ledger`) | ✓ | — | — |
 | 단일 `Setup.exe` & 포터블 ZIP (Python/Node 런타임 불필요) | ✓ | ✓ | — |
 
-## 내장 3대 AI 에이전트 방화벽
+## 내장 5대 AI 에이전트 방화벽 (v0.3.0)
 
-1. **에이전트 권한 감사 (`aegis-audit`)**
-   - **Claude Code · Codex · Cursor · Antigravity(`agy`)** 설정 파일을 읽기 전용으로 점검합니다.
+1. **10대 에이전트 권한 감사 (`aegis-audit`)**
+   - **Claude Code · Codex · Cursor · Antigravity(`agy`) · OpenCode · Devin · Windsurf · Cline · Roo Code · Aider / Continue** 설정을 읽기 전용으로 점검합니다.
    - `auth.json`, `.credentials.json`, `oauth_creds.json`, `*.pem`, `*.key`, `.env*` 등 자격 증명 파일은 **절대 열람하지 않습니다**.
    - 위험도를 `High / Medium / Info / Ok` 4단계로 분류하며, 선택적 보강 작업은 반드시 Dry-Run 미리보기와 백업 생성 후 원자적으로 적용합니다.
-2. **Git 시크릿·정책 가드 (`aegis-gitguard`)**
+2. **MCP & 스킬 공급망 스캐너 (`aegis-mcp-guard`)**
+   - 10대 에이전트의 MCP 설정과 로컬 `SKILL.md`에서 버전 미고정 원격 실행(`UNPINNED_REMOTE_EXEC`), 평문 시크릿(`PLAINTEXT_SECRET_IN_MCP`, `[REDACTED]` 마스킹), 비암호화 외부 HTTP / `0.0.0.0` 바인딩(`UNTRUSTED_REMOTE_TRANSPORT`), 프롬프트 인젝션·유출 패턴(`SKILL_PROMPT_OR_EXFIL_RISK`)을 오프라인 정적 탐지합니다.
+3. **Git 시크릿·과금·가중치 가드 (`aegis-gitguard`)**
    - 모니터링 저장소에 `aegis-dock.exe git-guard --hook` 래퍼를 비파괴로 장착합니다(기존 커스텀 훅은 `pre-push.sanitizer-original`로 보존, `core.hooksPath` 비파괴).
-   - 로컬 사용자 경로, 개인 이메일(`noreply` 제외), API 토큰·개인키, `.env*`, 모델 바이너리(`.tflite`/`.task`/`.gguf`), 금지된 미디어 API 오용을 **값 비노출(Redacted)** 방식으로 차단합니다.
-3. **활성 세션 보호 캐시 정리 (`aegis-gc`)**
+   - 로컬 사용자 경로, 개인 이메일(`noreply` 제외), API 토큰·개인키, `.env*`, 모델 가중치(`.tflite`/`.task`/`.gguf`/`.safetensors`/`.onnx`/`.pt`/`.pth`), 유료 미디어 API 오용을 **값 비노출(Redacted)** 방식으로 차단하며 차단 시 독 상단에 **2초 모노크롬 슬라이드업 배너**를 표시합니다(`prefers-reduced-motion` 준수).
+4. **활성 세션 보호 캐시 정리 (`aegis-gc`)**
    - **Fail-Closed 활성 세션 잠금**: 실행 중인 코딩 에이전트 프로세스(`claude`, `codex`, `cursor`, `agy`, `herdr`) 또는 최근 10분 내 세션 활동이 감지되면 정리를 자동 잠금합니다.
    - **재귀 Hard Denylist + NTFS 정션/심볼릭 링크 차단**: 자격 증명, 설정, `.env*`, SQLite DB, `AGENTS.md`/`CLAUDE.md`, `skills`, `memories`, `.git`을 절대 보호합니다.
    - 기본 **Dry-Run 미리보기**와 **Windows 휴지통 우선 이동**으로 안전하게 공간을 회수합니다.
+5. **내장 에이전트 원장 (`aegis-ledger`) & `Ctrl+Shift+A` 네이티브 커맨드 바**
+   - 30일 인라인 SVG 활동 히트맵(Zero-CDN), 에이전트·저장소별 토큰 점유(`Exact` vs `Est.` 구분), **헛도는 루프(`Thrash Alerts`)**를 오프라인 분석합니다.
+   - **`Ctrl+Shift+A`**로 네이티브 방패 HUD 커맨드 바를 즉시 열어 숫자(`1`~`9`) 독 항목 실행 및 `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/settings` 명령(`Tab` 자동완성)을 실행할 수 있습니다.
+   - CLI 서브커맨드: `aegis-dock.exe audit --json`, `mcp-guard --json`, `git-guard`, `gc --dry-run --json`, `ledger --days 30 --json`.
 
 ## 실측 메모리·경량화 벤치마크
 
@@ -59,8 +67,8 @@
 
 ## 설치 및 빠른 시작
 
-- **설치 파일**: `AegisDock-0.2.0-Setup.exe` (관리자 권한 불필요, 사용자 단위 설치)
-- **포터블 압축**: `AegisDock-0.2.0-win64-portable.zip` (압축 해제 후 `aegis-dock.exe` 실행)
+- **설치 파일**: `AegisDock-0.3.0-Setup.exe` (관리자 권한 불필요, 사용자 단위 설치)
+- **포터블 압축**: `AegisDock-0.3.0-win64-portable.zip` (압축 해제 후 `aegis-dock.exe` 실행)
 - **자동 설정 마이그레이션**: 기존 `%APPDATA%\JHJDock\config.toml`이 있으면 첫 실행 시 원본을 건드리지 않고 `%APPDATA%\AegisDock\config.toml`로 무손실 자동 복사합니다.
 
 ### 소스 빌드 및 검증 명령

@@ -1,6 +1,7 @@
 //! Native Win32 LayeredWindow drawer for the AegisDock Monochrome Shield HUD (no WebView2).
 
 use crate::{
+    command_bar::{CommandBarAction, CommandBarState},
     graphics::Surface,
     hud_paint::{HudAction, HudLayout, HudSnapshot},
 };
@@ -25,17 +26,21 @@ struct HudWindow {
     origin: POINT,
     surface: Surface,
     hovered: Option<HudAction>,
+    command_bar: CommandBarState,
+    launch_item_index: Option<usize>,
     closed: bool,
 }
 
 /// Show the interactive native Shield HUD drawer anchored near `at`.
+/// Returns `Ok(Some(slot_index))` if the user submitted `1..=9` to launch a dock shortcut.
 pub unsafe fn show(
     owner: HWND,
     at: POINT,
     config: DockConfig,
     config_path: PathBuf,
     fallback_scale: f32,
-) -> Result<()> {
+    activate_command_bar: bool,
+) -> Result<Option<usize>> {
     let previous = GetForegroundWindow();
     let instance = GetModuleHandleW(None)?;
     let class = w!("AegisDock.ShieldHud.v1");
@@ -61,6 +66,8 @@ pub unsafe fn show(
         origin,
         surface: Surface::default(),
         hovered: None,
+        command_bar: CommandBarState::new(activate_command_bar),
+        launch_item_index: None,
         closed: false,
     });
 
@@ -101,13 +108,18 @@ pub unsafe fn show(
         DispatchMessageW(&msg);
     }
 
+    let launch = hud.launch_item_index;
     if IsWindow(hwnd).as_bool() {
         let _ = DestroyWindow(hwnd);
     }
-    if !previous.is_invalid() && previous != owner && IsWindow(previous).as_bool() {
+    if launch.is_none()
+        && !previous.is_invalid()
+        && previous != owner
+        && IsWindow(previous).as_bool()
+    {
         let _ = SetForegroundWindow(previous);
     }
-    Ok(())
+    Ok(launch)
 }
 
 unsafe fn placement(at: POINT, fallback_scale: f32) -> (HudLayout, POINT) {
@@ -129,7 +141,12 @@ unsafe fn placement(at: POINT, fallback_scale: f32) -> (HudLayout, POINT) {
 
 impl HudWindow {
     unsafe fn redraw(&mut self) -> Result<()> {
-        let pix = crate::hud_paint::render(&self.snapshot, &self.layout, self.hovered)?;
+        let pix = crate::hud_paint::render_with_command_bar(
+            &self.snapshot,
+            &self.layout,
+            self.hovered,
+            Some(&self.command_bar),
+        )?;
         self.surface.present(self.hwnd, &pix, self.origin)
     }
 
@@ -139,6 +156,50 @@ impl HudWindow {
         }
         self.closed = true;
         let _ = DestroyWindow(self.hwnd);
+    }
+
+    unsafe fn execute_command(&mut self, cmd: CommandBarAction) {
+        match cmd {
+            CommandBarAction::LaunchDockItem(idx) => {
+                self.launch_item_index = Some(idx);
+                self.finish();
+            }
+            CommandBarAction::Audit => {
+                self.snapshot.audit = aegis_audit::audit_default();
+                self.snapshot.status_line = format!(
+                    "Audit refreshed: {} HIGH · {} MED · {} OK",
+                    self.snapshot.audit.high_count,
+                    self.snapshot.audit.medium_count,
+                    self.snapshot.audit.ok_count
+                );
+                let _ = self.redraw();
+            }
+            CommandBarAction::Mcp => {
+                self.snapshot.mcp = aegis_mcp_guard::scan_default(None);
+                self.snapshot.status_line = format!(
+                    "MCP Guard: {} HIGH · {} MED ({} files)",
+                    self.snapshot.mcp.high_count,
+                    self.snapshot.mcp.medium_count,
+                    self.snapshot.mcp.scanned_mcp_files + self.snapshot.mcp.scanned_skill_files
+                );
+                let _ = self.redraw();
+            }
+            CommandBarAction::Arm => {
+                self.trigger(HudAction::ArmMissingRepos);
+            }
+            CommandBarAction::Gc => {
+                self.trigger(HudAction::GcCleanSafe);
+            }
+            CommandBarAction::Ledger => {
+                self.snapshot.ledger = aegis_ledger::analyze_default(7, &[]);
+                self.snapshot.status_line =
+                    format!("Ledger 7d: {}", crate::hud_paint::format_ledger_bar(&self.snapshot.ledger));
+                let _ = self.redraw();
+            }
+            CommandBarAction::Settings => {
+                self.trigger(HudAction::OpenConsole);
+            }
+        }
     }
 
     unsafe fn trigger(&mut self, action: HudAction) {
@@ -273,8 +334,37 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            if wp.0 as u16 == VK_ESCAPE.0 {
-                hud.finish();
+            let vk = wp.0 as u16;
+            if vk == VK_ESCAPE.0 {
+                if hud.command_bar.handle_escape() {
+                    hud.finish();
+                } else {
+                    let _ = hud.redraw();
+                }
+            } else if vk == VK_TAB.0 {
+                if hud.command_bar.apply_autocomplete() {
+                    let _ = hud.redraw();
+                }
+            } else if vk == VK_BACK.0 {
+                if hud.command_bar.backspace() {
+                    let _ = hud.redraw();
+                }
+            } else if vk == VK_RETURN.0 {
+                if let Some(cmd) = hud.command_bar.submit() {
+                    hud.execute_command(cmd);
+                } else if !hud.command_bar.input.is_empty() {
+                    hud.snapshot.status_line =
+                        format!("Unknown command: {}", hud.command_bar.input);
+                    let _ = hud.redraw();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wp.0 as u32) {
+                if hud.command_bar.push_char(ch) {
+                    let _ = hud.redraw();
+                }
             }
             LRESULT(0)
         }

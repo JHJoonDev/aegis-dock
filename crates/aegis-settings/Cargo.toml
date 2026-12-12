@@ -16,6 +16,8 @@ aegis-themes = { path = "../aegis-themes" }
 aegis-audit = { path = "../aegis-audit" }
 aegis-gitguard = { path = "../aegis-gitguard" }
 aegis-gc = { path = "../aegis-gc" }
+aegis-mcp-guard = { path = "../aegis-mcp-guard" }
+aegis-ledger = { path = "../aegis-ledger" }
 serde.workspace = true
 serde_json.workspace = true
 

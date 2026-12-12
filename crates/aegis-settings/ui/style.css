@@ -836,6 +836,69 @@ details .row {
   gap: 10px;
   margin-bottom: 14px;
 }
+.fw-grid-10 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.fw-agent-card.not-installed {
+  opacity: 0.68;
+}
+.fw-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.fw-redacted {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--status-risk);
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-weight: 700;
+}
+.fw-heatmap-wrap {
+  overflow-x: auto;
+  padding: 6px 0;
+}
+.fw-heatmap-svg {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+}
+.fw-bar-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fw-bar-row:last-child {
+  border-bottom: 0;
+}
+.fw-bar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+.fw-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.fw-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--status-safe);
+}
+.fw-bar-fill.repo {
+  background: var(--accent);
+}
 .fw-agent-card {
   background: var(--card);
   border: 1px solid var(--line);

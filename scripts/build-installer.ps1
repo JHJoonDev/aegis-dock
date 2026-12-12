@@ -2,7 +2,7 @@
 param(
     [string]$PackagePath,
     [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')]
-    [string]$Version = '0.2.0',
+    [string]$Version = '0.3.0',
     [string]$CompilerPath,
     # A separate identity isolates config paths, shortcuts, Run value and uninstall key.
     [ValidatePattern('^AegisDockInstallerTest[A-Za-z0-9-]+$')]

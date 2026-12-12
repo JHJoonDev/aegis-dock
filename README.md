@@ -14,7 +14,7 @@
     <img alt="Releases: SHA-256 Verified" src="https://img.shields.io/badge/Releases-SHA--256%20Verified-111318?style=flat-square" />
   </p>
   <p>
-    <em>A native Rust Windows dock that launches apps instantaneously and guards Claude Code, Codex, Cursor, and Antigravity against over-permissions, Git secret leaks, and runaway caches — 100% offline, zero telemetry.</em>
+    <em>A native Rust Windows dock that launches apps instantaneously and guards 10 AI coding agents (Claude Code, Codex, Cursor, Antigravity, OpenCode, Devin, Windsurf, Cline, Roo Code, Aider / Continue) against over-permissions, MCP/skill supply-chain risks, Git secret &amp; billing leaks, runaway caches, and spin-loop thrash — 100% offline, zero telemetry.</em>
   </p>
   <p>
     <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10-second demo: native dock, Obsidian Shield HUD, Git Secret Guard, and Session-Safe Cache GC" />
@@ -33,24 +33,31 @@
 | Idle Private Memory `< 5 MB` (Measured: **2.73 MB**) | ✓ | — | ✓ |
 | Zero Network Listeners & Zero Telemetry | ✓ | — | ✓ |
 | Native Win32 Dock + Monochrome Shield HUD (No WebView2 in Dock) | ✓ | — | — |
-| 4-Agent Read-Only Permission Audit (Claude / Codex / Cursor / agy) | ✓ | — | — |
-| Redacted `pre-push` Git Secret & Policy Guard (`aegis-gitguard`) | ✓ | — | ✓ |
+| 10-Agent Read-Only Permission Audit (Claude / Codex / Cursor / agy / OpenCode / Devin / Windsurf / Cline / Roo / Aider) | ✓ | — | — |
+| Offline MCP &amp; Skill Supply-Chain Scanner (`aegis-mcp-guard`) | ✓ | — | — |
+| Redacted `pre-push` Git Secret, Billing API &amp; Model Weight Guard (`aegis-gitguard`) | ✓ | — | ✓ |
 | Fail-Closed Active-Session-Protected Cache GC (`aegis-gc`) | ✓ | — | — |
+| Built-in Multi-Agent Token Ledger, 30d Heatmap &amp; Thrash Detector (`aegis-ledger`) | ✓ | — | — |
 | Single `Setup.exe` & Portable ZIP (No Python/Node Runtime Required) | ✓ | ✓ | — |
 
-## Three Built-In AI Coding Agent Firewalls
+## Five Built-In AI Coding Agent Firewalls (v0.3.0)
 
-1. **Agent Permission Audit (`aegis-audit`)**:
-   - Read-only inspection across **Claude Code**, **Codex**, **Cursor**, and **Antigravity (`agy`)** settings.
-   - **Hard Security Invariant**: Never opens or reads credential/token files (`auth.json`, `.credentials.json`, `oauth_creds.json`, `*.pem`, `*.key`, `.env*`).
+1. **10-Agent Permission Audit (`aegis-audit`)**:
+   - Read-only inspection across **Claude Code**, **Codex**, **Cursor**, **Antigravity (`agy`)**, **OpenCode**, **Devin**, **Windsurf**, **Cline**, **Roo Code**, and **Aider / Continue**.
+   - **Hard Security Invariant**: Never opens or reads credential/token files (`auth.json`, `.credentials.json`, `oauth_creds.json`, `*.pem`, `*.key`, `.env*`, browser cookies/keyrings).
    - Ranks findings (`High` / `Medium` / `Info` / `Ok`) with opt-in dry-run preview and automatic backup before any hardening edit.
-2. **Git Secret & Policy Guard (`aegis-gitguard`)**:
+2. **MCP & Skill Supply-Chain Scanner (`aegis-mcp-guard`)**:
+   - Offline static inspection of MCP server configs and local `SKILL.md` files for unpinned remote execution (`UNPINNED_REMOTE_EXEC`), plaintext secrets (`PLAINTEXT_SECRET_IN_MCP`, strictly `[REDACTED]`), non-loopback plain HTTP / `0.0.0.0` transport (`UNTRUSTED_REMOTE_TRANSPORT`), and prompt-injection/exfiltration risks (`SKILL_PROMPT_OR_EXFIL_RISK`).
+3. **Git Secret, Billing & Weight Guard (`aegis-gitguard`)**:
    - Monitors local Git repositories and installs a non-destructive `pre-push` wrapper (`aegis-dock.exe git-guard --hook`), preserving any existing custom hook as `pre-push.sanitizer-original` and never clobbering `core.hooksPath`.
-   - **Redacted Fail-Closed Output**: Blocks personal local paths, personal emails (allowing `noreply`), API keys, private keys, `.env*` files, ML model binaries (`.tflite`, `.task`, `.gguf`), and forbidden media API misuse — reporting only abbreviated commit hash, stage, and rule IDs.
-3. **Session-Safe Cache GC (`aegis-gc`)**:
+   - **Redacted Fail-Closed Output + 2s Blocked Toast**: Blocks personal local paths, personal emails (allowing `noreply`), API keys, private keys, `.env*` files, ML model binaries (`.tflite`, `.task`, `.gguf`, `.safetensors`, `.onnx`, `.pt`, `.pth`), and forbidden paid media API misuse — displaying a 2-second monochrome slide-up banner on block (respecting reduced-motion).
+4. **Session-Safe Cache GC (`aegis-gc`)**:
    - **Fail-Closed Active Session Lock**: Automatically locks cleanup whenever a live AI coding agent process (`claude`, `codex`, `cursor`, `agy`, `herdr`) or recent session activity (< 10 min) is detected.
    - **Recursive Hard Denylist + NTFS Reparse/Junction Protection**: Never traverses symlinks/junctions or deletes credentials, settings, `.env*`, SQLite DBs, `AGENTS.md`/`CLAUDE.md`, `skills`, `memories`, or `.git`.
    - **Dry-Run Default + Windows Recycle Bin Priority**: Always previews reclaimable bytes first; moves eligible Stage 1 caches (and opt-in 30-day stale Stage 2 build folders) to the Recycle Bin by default.
+5. **Built-In Multi-Agent Ledger (`aegis-ledger`)**:
+   - Read-only local session analytics with an inline 30-day SVG heatmap (zero CDN), per-agent & per-repo token breakdown (`Exact` vs `Est.` badges), and spin-loop / edit-oscillation **Thrash Alerts**.
+   - Native **`Ctrl+Shift+A` Keyboard Command Bar** in the Shield HUD (`1`–`9` launch dock items, `/audit`, `/mcp`, `/arm`, `/gc`, `/ledger`, `/settings` with `Tab` autocomplete).
 
 ## Measured Memory & Footprint Benchmark
 
@@ -70,8 +77,8 @@ Reproducible locally with `scripts/bench-memory.ps1` (no mocked numbers, no UPX 
 
 ### Option 1: Prebuilt Windows Releases (Recommended)
 Download from GitHub Releases (`SHA256SUMS.txt` verified):
-- **Installer**: `AegisDock-0.2.0-Setup.exe` (per-user install, no administrator privileges required)
-- **Portable**: `AegisDock-0.2.0-win64-portable.zip` (extract anywhere and run `aegis-dock.exe`)
+- **Installer**: `AegisDock-0.3.0-Setup.exe` (per-user install, no administrator privileges required)
+- **Portable**: `AegisDock-0.3.0-win64-portable.zip` (extract anywhere and run `aegis-dock.exe`)
 
 ### Option 2: Build from Source
 
@@ -83,14 +90,20 @@ cargo build --release --target x86_64-pc-windows-msvc -p aegis-app -p aegis-sett
 ### CLI Firewall Subcommands
 
 ```powershell
-# Read-only 4-agent permission audit (JSON)
+# Read-only 10-agent permission audit (JSON)
 aegis-dock.exe audit --json
+
+# Offline MCP server & local skill supply-chain scan (JSON)
+aegis-dock.exe mcp-guard --json
 
 # Redacted commit range scan
 aegis-dock.exe git-guard --repo . --range HEAD
 
 # Session-safe cache GC dry-run preview
 aegis-dock.exe gc --dry-run --json
+
+# 30-day local multi-agent token ledger & thrash detector (JSON)
+aegis-dock.exe ledger --days 30 --json
 ```
 
 ## Configuration & Seamless Migration
@@ -103,13 +116,13 @@ aegis-dock.exe gc --dry-run --json
 
 ```text
 aegis-dock.exe            (Pure Rust + Win32 LayeredWindow + tiny-skia, ZERO WebView2)
-  ├── Native Dock Bar + 9 Embedded Themes (Default: Obsidian Monochrome)
-  ├── Monochrome Shield HUD Drawer (360×440 native tiny-skia, tray click or menu)
-  └── CLI Subcommands (audit / git-guard / gc)
+  ├── Native Dock Bar + 9 Embedded Themes + 2s Blocked Slide-Up Toast
+  ├── Monochrome Shield HUD Drawer (380×516 native tiny-skia, Ctrl+Shift+A Command Bar)
+  └── CLI Subcommands (audit / mcp-guard / git-guard / gc / ledger)
 
 aegis-dock-settings.exe   (On-Demand WebView2 Console, CSP: default-src 'none'; connect-src 'none')
   ├── DOCK Group          (General, Icons, Position, Skins, Labels, Behavior, Items, Import)
-  └── FIREWALL Group      (Agent Audit, Git Guard, Cache GC)
+  └── FIREWALL Group      (Agent Audit 10, MCP & Skill Guard, Git & Billing Guard, Cache GC, Agent Ledger)
 ```
 
 ## License & Third-Party Notices

@@ -4,6 +4,7 @@ mod actions;
 mod app;
 mod appbar;
 mod cli;
+mod command_bar;
 mod desktop;
 mod drag;
 mod fidelity;
@@ -39,6 +40,7 @@ use windows::{
 };
 
 const WM_MOUSELEAVE: u32 = 0x02a3;
+const HUD_HOTKEY_ID: i32 = 2;
 
 fn main() {
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -265,6 +267,15 @@ unsafe fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // Capture/smoke runs must not change the user's desktop work area.
     if !smoke {
         state.appbar = Some(appbar::AppBar::new(hwnd)?);
+        // Register Ctrl+Shift+A global hotkey for the Shield HUD command bar (non-fatal if taken).
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
+            hwnd,
+            HUD_HOTKEY_ID,
+            windows::Win32::UI::Input::KeyboardAndMouse::MOD_CONTROL
+                | windows::Win32::UI::Input::KeyboardAndMouse::MOD_SHIFT
+                | windows::Win32::UI::Input::KeyboardAndMouse::MOD_NOREPEAT,
+            b'A' as u32,
+        );
     }
     DragAcceptFiles(hwnd, true);
     state.reposition();
@@ -342,6 +353,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return LRESULT(0);
     }
     match msg {
+        WM_HOTKEY if wp.0 == HUD_HOTKEY_ID as usize => {
+            if !app.popup_active && app.pending_action.is_none() {
+                let at = POINT {
+                    x: app.origin.x + app.width / 2,
+                    y: app.origin.y + app.height / 2,
+                };
+                app.pending_action = Some(actions::Request::FirewallHud {
+                    at,
+                    focus_command_bar: true,
+                });
+            }
+        }
         WM_HOTKEY if app.desktop.matches_hotkey(wp) => {
             if !app.popup_active {
                 app.toggle_visibility();
@@ -354,7 +377,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if !app.popup_active && app.pending_action.is_none() {
                     let mut at = POINT::default();
                     let _ = GetCursorPos(&mut at);
-                    app.pending_action = Some(actions::Request::FirewallHud { at });
+                    app.pending_action = Some(actions::Request::FirewallHud {
+                        at,
+                        focus_command_bar: false,
+                    });
                 }
             } else if lp.0 as u32 == WM_LBUTTONDBLCLK {
                 aegis_app::settings::open_for_config(&app.path);
@@ -415,6 +441,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let _ = DestroyWindow(hwnd);
         }
         WM_DESTROY => {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(
+                hwnd,
+                HUD_HOTKEY_ID,
+            );
             if let Some(mut bar) = app.appbar.take() {
                 bar.release();
             }
