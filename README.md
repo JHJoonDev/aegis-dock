@@ -14,7 +14,7 @@
     <img alt="Releases: SHA-256 Verified" src="https://img.shields.io/badge/Releases-SHA--256%20Verified-111318?style=flat-square" />
   </p>
   <p>
-    <em>A native Rust Windows dock that launches apps instantaneously and guards 10 AI coding agents (Claude Code, Codex, Cursor, Antigravity, OpenCode, Devin, Windsurf, Cline, Roo Code, Aider / Continue) against over-permissions, MCP/skill supply-chain risks, Git secret &amp; billing leaks, runaway caches, and spin-loop thrash — 100% offline, zero telemetry.</em>
+    <em>Fast native Rust Windows dock with nine built-in offline firewalls for 10 AI coding agents — zero telemetry, zero open sockets.</em>
   </p>
   <p>
     <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10-second demo: native dock, Obsidian Shield HUD, Git Secret Guard, and Session-Safe Cache GC" />
@@ -23,6 +23,10 @@
     <sub><a href="docs/media/aegisdock-hero.mp4">Watch full 1280×720 H.264 demo (167 KB)</a> · 100% synthetic backdrop, zero real desktop data.</sub>
   </p>
 </div>
+
+- **10-Agent Guard**: Audits permissions, MCP servers, local skills, and Git pushes across Claude Code, Codex, Cursor, Antigravity, OpenCode, Devin, Windsurf, Cline, Roo Code, and Aider/Continue.
+- **Fail-Closed Safety**: Locks cache cleanup while AI sessions run, snapshots working trees without touching `.git`, and flags `0.0.0.0`/`::` exposed dev ports.
+- **100% Offline Native Win32**: Pure Rust dock with zero WebView2 overhead at idle (`2.73 MB` v0.2.0 baseline / `~14.6 MB` v0.4.0 with all 9 firewalls) and zero outbound traffic.
 
 ---
 
@@ -40,7 +44,7 @@
 | Built-in Multi-Agent Token Ledger, 30d Heatmap &amp; Thrash Detector (`aegis-ledger`) | ✓ | — | — |
 | Single `Setup.exe` & Portable ZIP (No Python/Node Runtime Required) | ✓ | ✓ | — |
 
-## Seven Built-In AI Coding Agent Firewalls & Safeguards (v0.4.0)
+## Nine Built-In AI Coding Agent Firewalls & Safeguards (v0.4.0)
 
 1. **10-Agent Permission Audit (`aegis-audit`)**:
    - Read-only inspection across **Claude Code**, **Codex**, **Cursor**, **Antigravity (`agy`)**, **OpenCode**, **Devin**, **Windsurf**, **Cline**, **Roo Code**, and **Aider / Continue**.
@@ -82,13 +86,15 @@ Reproducible locally with `scripts/bench-memory.ps1` (no mocked numbers, no UPX 
 | **Outbound Network & Open Sockets** | 0 bytes | **0 TCP / 0 UDP** | `Get-NetTCPConnection` + `Get-NetUDPEndpoint` |
 
 > Why did Private Memory drop from 67.50 MB to 2.73 MB? AegisDock `v0.2.0` loads bundled offline fonts **lazily on demand** — only registering the single font family configured by the user instead of pre-loading all 28 embedded font faces into GDI memory at startup.
+>
+> **Note (`v0.4.0`)**: With all nine built-in firewalls active, measured resident memory of `aegis-dock.exe` is **`~14.6 MB`** (still zero WebView2 child processes and `0 TCP / 0 UDP` sockets).
 
 ## Installation & Quick Start
 
 ### Option 1: Prebuilt Windows Releases (Recommended)
 Download from GitHub Releases (`SHA256SUMS.txt` verified):
-- **Installer**: `AegisDock-0.3.0-Setup.exe` (per-user install, no administrator privileges required)
-- **Portable**: `AegisDock-0.3.0-win64-portable.zip` (extract anywhere and run `aegis-dock.exe`)
+- **Installer**: `AegisDock-0.4.0-Setup.exe` (per-user install, no administrator privileges required)
+- **Portable**: `AegisDock-0.4.0-win64-portable.zip` (extract anywhere and run `aegis-dock.exe`)
 
 ### Option 2: Build from Source
 

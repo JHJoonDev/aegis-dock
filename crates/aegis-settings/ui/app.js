@@ -91,7 +91,7 @@ const pages = [
   [
     "fw-gc",
     "⌫",
-    "세션 보호 캐시 정리",
+    "캐시 정리",
     "Cache GC",
     "활성 AI 세션을 자동 보호하며 안전한 임시·빌드 캐시만 휴지통으로 정리합니다.",
     "Session-safe cache cleanup with fail-closed active-session locking.",
@@ -107,7 +107,7 @@ const pages = [
   [
     "fw-rewind",
     "↺",
-    "Rewind · MCP 프록시",
+    "Rewind · 프록시",
     "Rewind & MCP Proxy",
     ".git 무오염 SHA-256 타임머신 스냅샷 현황 및 로컬 stdio MCP 방화벽 래퍼 설정 스니펫을 관리합니다.",
     "Manage .git-untouched SHA-256 Rewind snapshots and copy local stdio MCP Proxy wrapper configuration.",
@@ -764,6 +764,64 @@ function formatBytes(bytes) {
   if (value >= 1024) return Math.round(value / 1024) + " KB";
   return `${value} B`;
 }
+function formatKb(kb) {
+  const n = Number(kb || 0);
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " GB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " MB";
+  return `${Math.round(n)} KB`;
+}
+function formatDuration(mins) {
+  const total = Math.max(0, Math.round(Number(mins || 0)));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h > 0) {
+    return m > 0 ? t(`${h}시간 ${m}분`, `${h}h ${m}m`) : t(`${h}시간`, `${h}h`);
+  }
+  return t(`${m}분`, `${m}m`);
+}
+function emptyStateCard(titleKo, titleEn, descKo, descEn) {
+  return `<div class="fw-empty-card"><div class="fw-empty-title">${t(titleKo, titleEn)}</div><p class="fw-empty-desc">${t(descKo, descEn)}</p></div>`;
+}
+function mcpRuleMeta(ruleId) {
+  const map = {
+    PLAINTEXT_SECRET_IN_MCP: {
+      titleKo: "평문 시크릿 노출",
+      guideKo:
+        "설정 파일에 키가 그대로 적혀 유출 위험이 있습니다. ${ENV_VAR} 환경변수 참조로 바꾸세요.",
+    },
+    UNPINNED_REMOTE_EXEC: {
+      titleKo: "버전 미고정 원격 실행",
+      guideKo:
+        "실행 때마다 외부 코드가 바뀔 수 있습니다. @1.2.3처럼 정확한 버전을 고정하세요.",
+    },
+    UNTRUSTED_REMOTE_TRANSPORT: {
+      titleKo: "비암호화 외부 전송",
+      guideKo:
+        "암호화되지 않은 HTTP 또는 외부(0.0.0.0) 연결입니다. HTTPS 또는 127.0.0.1 로컬 주소로 바꾸세요.",
+    },
+    SKILL_PROMPT_OR_EXFIL_RISK: {
+      titleKo: "스킬 프롬프트 인젝션·유출 위험",
+      guideKo:
+        "외부 전송이나 민감 파일 접근 지시가 포함돼 있습니다. 스킬 원문을 확인하고 위험 지시를 제거하세요.",
+    },
+  };
+  return map[ruleId] || null;
+}
+function thrashKindMeta(kind) {
+  const map = {
+    repeated_tool_failure: {
+      titleKo: "같은 도구 반복 실패",
+      tipKo:
+        "동일한 명령이 연속 실패하고 있습니다. 작업을 잠시 멈추고 오류 원인이나 권한을 확인하세요.",
+    },
+    edit_oscillation: {
+      titleKo: "파일 번갈아 덮어쓰기",
+      tipKo:
+        "같은 파일을 반복 수정하며 제자리걸음 중입니다. 요구사항을 더 구체적으로 좁혀 주세요.",
+    },
+  };
+  return map[kind] || null;
+}
 function formatTokens(value) {
   const n = Number(value || 0);
   if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
@@ -789,25 +847,67 @@ function renderFirewallAudit() {
   }
   const filter = firewallState.auditFilter || "all";
   const allAgents = audit.agents || [];
+  const installedAll = allAgents.filter(
+    (ag) => ag.detected !== false && ag.installed !== false,
+  );
+  const totalHigh = allAgents.reduce((sum, ag) => sum + Number(ag.high || 0), 0);
+  const totalMed = allAgents.reduce(
+    (sum, ag) => sum + Number(ag.medium || 0),
+    0,
+  );
+  const safeAgentsCount = installedAll.filter(
+    (ag) => !(ag.high > 0) && !(ag.medium > 0),
+  ).length;
+  const warnAgentsCount = installedAll.filter(
+    (ag) => !(ag.high > 0) && ag.medium > 0,
+  ).length;
+  const riskAgentsCount = installedAll.filter((ag) => ag.high > 0).length;
+  const postureTotal = Math.max(1, installedAll.length);
+  const safePct = installedAll.length
+    ? Math.round((safeAgentsCount / postureTotal) * 100)
+    : 100;
+  const warnPct = installedAll.length
+    ? Math.round((warnAgentsCount / postureTotal) * 100)
+    : 0;
+  const riskPct = installedAll.length
+    ? Math.max(0, 100 - safePct - warnPct)
+    : 0;
+  const auditKpiBar =
+    `<div class="fw-kpi-grid">` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("설치된 에이전트", "Installed Agents")}</div><div class="fw-kpi-value">${installedAll.length} / ${allAgents.length}</div><div class="fw-kpi-sub">${t(`안전 ${safeAgentsCount}개`, `${safeAgentsCount} OK`)}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("위험 항목 (HIGH)", "High Risks")}</div><div class="fw-kpi-value ${totalHigh > 0 ? "risk" : "safe"}">${totalHigh}</div><div class="fw-kpi-sub">${t(totalHigh > 0 ? "즉시 점검 권장" : "위험 없음", totalHigh > 0 ? "Action needed" : "No high risks")}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("주의 항목 (MED)", "Medium Warnings")}</div><div class="fw-kpi-value ${totalMed > 0 ? "warn" : "safe"}">${totalMed}</div><div class="fw-kpi-sub">${t(totalMed > 0 ? "권한 축소 권장" : "주의 없음", totalMed > 0 ? "Review advised" : "Clean")}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("최근 7일 차단", "7d Guard Blocks")}</div><div class="fw-kpi-value">${audit.recent_guard_blocks_7d ?? 0}</div><div class="fw-kpi-sub">${t("푸시·프록시 차단 누적", "Pre-push & proxy blocks")}</div></div>` +
+    `</div>` +
+    `<div class="fw-posture-wrap"><div class="fw-posture-head"><span>${t("전체 에이전트 보안 태세", "Overall Agent Security Posture")}</span><span class="fw-num">${t(`안전 ${safePct}%`, `${safePct}% Safe`)} (${safeAgentsCount}/${installedAll.length})</span></div><div class="fw-posture-bar" role="img" aria-label="${esc(t(`안전 ${safePct}%, 주의 ${warnPct}%, 위험 ${riskPct}%`, `${safePct}% safe, ${warnPct}% warn, ${riskPct}% risk`))}"><div class="fw-posture-seg safe" style="width:${safePct}%"></div><div class="fw-posture-seg warn" style="width:${warnPct}%"></div><div class="fw-posture-seg risk" style="width:${riskPct}%"></div></div></div>`;
   const visibleAgents = allAgents.filter((ag) => {
     const installed = ag.detected !== false && ag.installed !== false;
     if (filter === "risks") return (ag.high || 0) > 0 || (ag.medium || 0) > 0;
     if (filter === "installed") return installed;
     return true;
   });
-  const cards = visibleAgents
-    .map((ag) => {
-      const installed = ag.detected !== false && ag.installed !== false;
-      const badge = !installed
-        ? `<span class="fw-badge info">${t("미설치", "Not installed")}</span>`
-        : ag.high > 0
-          ? `<span class="fw-badge high">${ag.high} HIGH</span>`
-          : ag.medium > 0
-            ? `<span class="fw-badge medium">${ag.medium} MED</span>`
-            : `<span class="fw-badge ok">OK</span>`;
-      return `<div class="fw-agent-card ${installed ? "" : "not-installed"}"><div class="fw-agent-name">${esc(ag.agent)}</div>${badge}</div>`;
-    })
-    .join("");
+  const renderCard = (ag) => {
+    const installed = ag.detected !== false && ag.installed !== false;
+    const badge = !installed
+      ? `<span class="fw-badge info">${t("미설치", "Not installed")}</span>`
+      : ag.high > 0
+        ? `<span class="fw-badge high">${ag.high} HIGH</span>`
+        : ag.medium > 0
+          ? `<span class="fw-badge medium">${ag.medium} MED</span>`
+          : `<span class="fw-badge ok">OK</span>`;
+    return `<div class="fw-agent-card ${installed ? "" : "not-installed"}"><div class="fw-agent-name">${esc(ag.agent)}</div>${badge}</div>`;
+  };
+  const installedVisible = visibleAgents.filter(
+    (ag) => ag.detected !== false && ag.installed !== false,
+  );
+  const uninstalledVisible = visibleAgents.filter(
+    (ag) => ag.detected === false || ag.installed === false,
+  );
+  const primaryCardsHtml =
+    filter === "all" && uninstalledVisible.length > 0
+      ? `<div class="fw-grid fw-grid-10">${installedVisible.map(renderCard).join("") || `<div class="card empty">${t("설치된 에이전트가 없습니다.", "No installed agents detected.")}</div>`}</div>` +
+        `<details class="fw-audit-details" open><summary>${t(`미설치 에이전트 (${uninstalledVisible.length})`, `Not installed (${uninstalledVisible.length})`)}</summary><div class="fw-grid fw-grid-10">${uninstalledVisible.map(renderCard).join("")}</div></details>`
+      : `<div class="fw-grid fw-grid-10">${visibleAgents.map(renderCard).join("") || `<div class="card empty">${t("조건에 맞는 에이전트가 없습니다.", "No agents match this filter.")}</div>`}</div>`;
   const filterBar = `<div class="fw-filter-bar"><div class="button-row"><button type="button" class="button ${filter === "all" ? "primary" : ""}" data-audit-filter="all">${t("전체", "All")} (${allAgents.length})</button><button type="button" class="button ${filter === "risks" ? "primary" : ""}" data-audit-filter="risks">${t("위험 항목", "Risks")}</button><button type="button" class="button ${filter === "installed" ? "primary" : ""}" data-audit-filter="installed">${t("설치됨", "Installed")}</button></div><button type="button" class="button" id="fw-refresh">${t("다시 스캔", "Rescan Now")}</button></div>`;
   const previewBanner = firewallState.pendingHarden
     ? `<div class="fw-banner"><div><strong>${t("Dry-Run 미리보기", "Dry-Run Preview")}:</strong> ${esc(firewallState.pendingHarden.preview.summary)}</div><div class="button-row"><button type="button" class="button primary" id="fw-apply-harden">${t("백업 후 적용", "Backup & Apply")}</button><button type="button" class="button" id="fw-cancel-harden">${t("취소", "Cancel")}</button></div></div>`
@@ -822,18 +922,31 @@ function renderFirewallAudit() {
       const btn = f.action
         ? `<button type="button" class="button" data-harden-preview="${idx}">${t("미리보기", "Preview Fix")}</button>`
         : `<span class="fw-mono">—</span>`;
-      return `<tr><td><span class="fw-badge ${esc(f.level)}">${esc(f.level.toUpperCase())}</span></td><td>${esc(f.agent)}</td><td>${esc(f.item)}</td><td class="fw-mono">${formatRedacted(f.value)}</td><td>${esc(f.advice || "—")}</td><td>${btn}</td></tr>`;
+      const isRisk = f.level === "high" || f.level === "medium";
+      const koGuide =
+        language() !== "en" && isRisk
+          ? `<div class="fw-guide">${
+              f.action
+                ? "우측 '미리보기'로 변경 내용을 확인한 뒤 백업과 함께 안전하게 적용하세요."
+                : "해당 에이전트 설정에서 자동 실행이나 외부 폴더 접근을 수동 승인 모드로 제한하세요."
+            }</div>`
+          : "";
+      return `<tr><td><span class="fw-badge ${esc(f.level)}">${esc(f.level.toUpperCase())}</span></td><td>${esc(f.agent)}</td><td>${esc(f.item)}</td><td class="fw-mono">${formatRedacted(f.value)}</td><td>${esc(f.advice || "—")}${koGuide}</td><td>${btn}</td></tr>`;
     })
     .join("");
   return (
+    auditKpiBar +
     filterBar +
-    `<div class="fw-grid fw-grid-10">${cards || `<div class="card empty">${t("조건에 맞는 에이전트가 없습니다.", "No agents match this filter.")}</div>`}</div>` +
+    primaryCardsHtml +
     previewBanner +
     section(
       "권한 감사 상세 (10대 에이전트 · 자격 증명 파일 절대 미열람)",
       "Permission Findings (10 Agents · Credentials Never Read)",
-      `<table class="fw-table"><thead><tr><th>${t("위험도", "Level")}</th><th>${t("에이전트", "Agent")}</th><th>${t("항목", "Check")}</th><th>${t("설정값", "Observed")}</th><th>${t("권장 조치", "Advice")}</th><th>${t("보강", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="empty">${t("탐지된 항목 없음", "No findings")}</td></tr>`}</tbody></table>`,
-      `7d blocks: ${audit.recent_guard_blocks_7d ?? 0}`,
+      `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("위험도", "Level")}</th><th>${t("에이전트", "Agent")}</th><th>${t("항목", "Check")}</th><th>${t("설정값", "Observed")}</th><th>${t("권장 조치", "Advice")}</th><th>${t("보강", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="empty">${t("탐지된 항목 없음", "No findings")}</td></tr>`}</tbody></table></div>`,
+      t(
+        `최근 7일 차단 ${audit.recent_guard_blocks_7d ?? 0}건`,
+        `7d blocks: ${audit.recent_guard_blocks_7d ?? 0}`,
+      ),
     )
   );
 }
@@ -850,10 +963,18 @@ function renderFirewallMcp() {
   }
   const summaryCards = `<div class="fw-grid"><div class="fw-agent-card"><div class="fw-agent-name">${t("MCP 설정", "MCP Configs")}</div><span class="fw-badge info">${mcp.scanned_mcp_files ?? 0} ${t("파일", "files")}</span></div><div class="fw-agent-card"><div class="fw-agent-name">${t("로컬 스킬", "Local Skills")}</div><span class="fw-badge info">${mcp.scanned_skill_files ?? 0} SKILL.md</span></div><div class="fw-agent-card"><div class="fw-agent-name">HIGH</div><span class="fw-badge ${(mcp.high_count || 0) > 0 ? "high" : "ok"}">${mcp.high_count ?? 0}</span></div><div class="fw-agent-card"><div class="fw-agent-name">MEDIUM</div><span class="fw-badge ${(mcp.medium_count || 0) > 0 ? "medium" : "ok"}">${mcp.medium_count ?? 0}</span></div></div>`;
   const rows = (mcp.findings || [])
-    .map(
-      (f) =>
-        `<tr><td><span class="fw-badge ${esc(f.severity)}">${esc(String(f.severity || "").toUpperCase())}</span></td><td class="fw-mono">${esc(f.rule_id)}</td><td>${esc(f.agent)}</td><td class="fw-mono">${esc(f.target)}</td><td class="fw-mono">${esc(f.where_path)}</td><td>${formatRedacted(f.detail)}</td></tr>`,
-    )
+    .map((f) => {
+      const meta = mcpRuleMeta(f.rule_id);
+      const ruleCell =
+        language() !== "en" && meta
+          ? `<strong>${esc(meta.titleKo)}</strong><div class="fw-mono">${esc(f.rule_id)}</div>`
+          : `<span class="fw-mono">${esc(f.rule_id)}</span>`;
+      const detailGuide =
+        language() !== "en" && meta
+          ? `<div class="fw-guide">${esc(meta.guideKo)}</div>`
+          : "";
+      return `<tr><td><span class="fw-badge ${esc(f.severity)}">${esc(String(f.severity || "").toUpperCase())}</span></td><td>${ruleCell}</td><td>${esc(f.agent)}</td><td class="fw-mono">${esc(f.target)}</td><td class="fw-mono">${esc(f.where_path)}</td><td>${formatRedacted(f.detail)}${detailGuide}</td></tr>`;
+    })
     .join("");
   return (
     summaryCards +
@@ -861,8 +982,11 @@ function renderFirewallMcp() {
       "MCP & 스킬 공급망 스캔 결과 (원문 시크릿 절대 비노출)",
       "MCP & Skill Supply-Chain Findings (Secrets Strictly Redacted)",
       `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-refresh">${t("다시 스캔", "Rescan")}</button></div>` +
-        `<table class="fw-table"><thead><tr><th>${t("위험도", "Severity")}</th><th>${t("규칙", "Rule")}</th><th>${t("에이전트", "Agent")}</th><th>${t("대상", "Target")}</th><th>${t("경로", "Path")}</th><th>${t("상세", "Detail")}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="empty">${t("공급망 위험이 탐지되지 않았습니다.", "No supply-chain risks detected.")}</td></tr>`}</tbody></table>`,
-      `${(mcp.findings || []).length} findings`,
+        `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("위험도", "Severity")}</th><th>${t("규칙", "Rule")}</th><th>${t("에이전트", "Agent")}</th><th>${t("대상", "Target")}</th><th>${t("경로", "Path")}</th><th>${t("상세", "Detail")}</th></tr></thead><tbody>${rows || `<tr><td colspan="6">${emptyStateCard("공급망 위험이 탐지되지 않았습니다", "No supply-chain risks detected", "설치된 MCP 서버와 로컬 스킬에서 평문 시크릿이나 비안전 원격 실행이 발견되지 않았습니다. 새 도구를 추가한 뒤 위의 '다시 스캔'으로 수시 점검하세요.", "No plaintext secrets or unpinned remote executions were found. Click 'Rescan' after adding new MCP servers or skills.")}</td></tr>`}</tbody></table></div>`,
+      t(
+        `탐지 ${(mcp.findings || []).length}건`,
+        `${(mcp.findings || []).length} findings`,
+      ),
     )
   );
 }
@@ -905,15 +1029,20 @@ function renderFirewallGitGuard() {
       "모니터링 Git 저장소 (Redacted Pre-Push 가드)",
       "Monitored Git Repositories (Redacted Pre-Push Guard)",
       `<div class="button-row" style="padding:10px 0"><button type="button" class="button primary" id="fw-add-repo">＋ ${t("저장소 추가", "Add Repository")}</button><button type="button" class="button" id="fw-refresh">${t("상태 새로고침", "Refresh Status")}</button></div>` +
-        `<table class="fw-table"><thead><tr><th>${t("저장소", "Repository")}</th><th>${t("훅 상태", "Guard State")}</th><th>${t("작업", "Actions")}</th></tr></thead><tbody>${rows || `<tr><td colspan="3" class="empty">${t("등록된 저장소가 없습니다. 위 버튼으로 로컬 Git 저장소를 추가하세요.", "No watched repositories yet. Add a local Git repository above.")}</td></tr>`}</tbody></table>`,
-      `${armed} / ${repos.length} ARMED`,
+        `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("저장소", "Repository")}</th><th>${t("훅 상태", "Guard State")}</th><th>${t("작업", "Actions")}</th></tr></thead><tbody>${rows || `<tr><td colspan="3">${emptyStateCard("아직 모니터링 중인 Git 저장소가 없습니다", "No watched repositories yet", "위의 '＋ 저장소 추가'를 눌러 로컬 Git 저장소를 등록하고 '훅 장착'을 켜면, 푸시 전 API 키·개인 경로·모델 가중치 유출을 자동으로 차단합니다.", "Click '+ Add Repository' above and arm the pre-push hook to automatically block secrets, personal paths, and model weights before push.")}</td></tr>`}</tbody></table></div>`,
+      t(`${armed} / ${repos.length} 보호 중`, `${armed} / ${repos.length} ARMED`),
     )
   );
 }
 function renderLedgerHeatmapSvg(heatmap) {
   const days = Array.isArray(heatmap) ? heatmap : [];
   if (!days.length) {
-    return `<div class="empty">${t("히트맵 데이터가 없습니다.", "No heatmap activity data.")}</div>`;
+    return emptyStateCard(
+      "아직 집계된 30일 활동이 없습니다",
+      "No heatmap activity data",
+      "AI 코딩 에이전트 세션을 실행하면 최근 30일 토큰 사용량과 활동 패턴이 자동으로 누적됩니다. 위의 '원장 새로고침'으로 최신 로그를 불러올 수 있습니다.",
+      "Run an AI coding agent session and click 'Refresh Ledger' to populate your 30-day local activity heatmap.",
+    );
   }
   const cols = Math.min(days.length, 30);
   const cell = 14;
@@ -921,8 +1050,8 @@ function renderLedgerHeatmapSvg(heatmap) {
   const width = cols * (cell + gap) + 8;
   const height = cell + 16;
   const palette = ["#1f242c", "#14532d", "#166534", "#16a34a", "#22c55e"];
-  const rects = days
-    .slice(-30)
+  const sliced = days.slice(-30);
+  const rects = sliced
     .map((d, i) => {
       const lvl = Math.max(0, Math.min(4, Number(d.level || 0)));
       const x = 4 + i * (cell + gap);
@@ -931,7 +1060,18 @@ function renderLedgerHeatmapSvg(heatmap) {
       return `<rect x="${x}" y="6" width="${cell}" height="${cell}" rx="3" fill="${fill}"><title>${esc(title)}</title></rect>`;
     })
     .join("");
-  return `<svg class="fw-heatmap-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(t("30일 에이전트 활동 히트맵", "30-day agent activity heatmap"))}">${rects}</svg>`;
+  const firstDate = sliced[0]?.date || t("30일 전", "30d ago");
+  const lastDate = sliced[sliced.length - 1]?.date || t("오늘", "Today");
+  const swatches = palette
+    .map((c) => `<span class="fw-swatch" style="background:${c}"></span>`)
+    .join("");
+  return (
+    `<svg class="fw-heatmap-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(t("30일 에이전트 활동 히트맵", "30-day agent activity heatmap"))}">${rects}</svg>` +
+    `<div class="fw-heatmap-footer">` +
+    `<span class="fw-heatmap-axis"><span class="fw-mono">${esc(firstDate)}</span><span>←→</span><span class="fw-mono">${esc(lastDate)}</span></span>` +
+    `<span class="fw-heatmap-legend"><span>${t("적음", "Less")}</span>${swatches}<span>${t("많음", "More")}</span><span>·</span><span class="fw-swatch" style="background:#f59e0b"></span><span>${t("주황 = 스래시 경보", "Amber = Thrash alert")}</span></span>` +
+    `</div>`
+  );
 }
 function renderFirewallLedger() {
   const ledger = firewallState.ledger;
@@ -947,7 +1087,7 @@ function renderFirewallLedger() {
   const totalTokBadge = ledger.has_estimated
     ? `<span class="fw-badge medium">Est.</span>`
     : `<span class="fw-badge ok">Exact</span>`;
-  const summaryCards = `<div class="fw-grid"><div class="fw-agent-card"><div class="fw-agent-name">${t("세션 / 턴", "Sessions / Turns")}</div><span class="fw-badge info">${ledger.total_sessions ?? 0} / ${ledger.total_turns ?? 0}</span></div><div class="fw-agent-card"><div class="fw-agent-name">${t("총 토큰", "Total Tokens")}</div><span class="fw-mono">${formatTokens(ledger.total_tokens)}</span> ${totalTokBadge}</div><div class="fw-agent-card"><div class="fw-agent-name">${t("활성 시간", "Active Time")}</div><span class="fw-badge info">${ledger.active_minutes ?? 0}m</span></div><div class="fw-agent-card"><div class="fw-agent-name">${t("스래시 경보", "Thrash Alerts")}</div><span class="fw-badge ${(ledger.thrash_count || 0) > 0 ? "warn" : "ok"}">${ledger.thrash_count ?? 0}</span></div></div>`;
+  const summaryCards = `<div class="fw-grid"><div class="fw-agent-card"><div class="fw-agent-name">${t("세션 / 턴", "Sessions / Turns")}</div><span class="fw-badge info">${ledger.total_sessions ?? 0} / ${ledger.total_turns ?? 0}</span></div><div class="fw-agent-card"><div class="fw-agent-name">${t("총 토큰", "Total Tokens")}</div><span class="fw-mono">${formatTokens(ledger.total_tokens)}</span> ${totalTokBadge}</div><div class="fw-agent-card"><div class="fw-agent-name">${t("활성 시간", "Active Time")}</div><span class="fw-badge info">${formatDuration(ledger.active_minutes)}</span></div><div class="fw-agent-card"><div class="fw-agent-name">${t("스래시 경보", "Thrash Alerts")}</div><span class="fw-badge ${(ledger.thrash_count || 0) > 0 ? "warn" : "ok"}">${ledger.thrash_count ?? 0}</span></div></div>`;
 
   const maxAgentTok = Math.max(
     1,
@@ -962,7 +1102,11 @@ function renderFirewallLedger() {
       const badge = a.estimated
         ? `<span class="fw-badge medium">Est.</span>`
         : `<span class="fw-badge ok">Exact</span>`;
-      return `<div class="fw-bar-row"><div class="fw-bar-head"><span><strong>${esc(a.agent)}</strong> ${badge}</span><span class="fw-mono">${formatTokens(a.total_tokens)} · ${a.turns ?? 0} turns · ${a.sessions ?? 0} sess</span></div><div class="fw-bar-track"><div class="fw-bar-fill" style="width:${pct}%"></div></div></div>`;
+      const statText = t(
+        `${formatTokens(a.total_tokens)} 토큰 · ${a.turns ?? 0}턴 · ${a.sessions ?? 0}세션`,
+        `${formatTokens(a.total_tokens)} · ${a.turns ?? 0} turns · ${a.sessions ?? 0} sess`,
+      );
+      return `<div class="fw-bar-row"><div class="fw-bar-head"><span><strong>${esc(a.agent)}</strong> ${badge}</span><span class="fw-mono">${statText}</span></div><div class="fw-bar-track"><div class="fw-bar-fill" style="width:${pct}%"></div></div></div>`;
     })
     .join("");
 
@@ -976,59 +1120,108 @@ function renderFirewallLedger() {
         4,
         Math.round((Number(r.total_tokens || 0) / maxRepoTok) * 100),
       );
-      return `<div class="fw-bar-row"><div class="fw-bar-head"><span><strong>${esc(r.repo)}</strong></span><span class="fw-mono">${formatTokens(r.total_tokens)} · ${r.turns ?? 0} turns · ${r.sessions ?? 0} sess</span></div><div class="fw-bar-track"><div class="fw-bar-fill repo" style="width:${pct}%"></div></div></div>`;
+      const statText = t(
+        `${formatTokens(r.total_tokens)} 토큰 · ${r.turns ?? 0}턴 · ${r.sessions ?? 0}세션`,
+        `${formatTokens(r.total_tokens)} · ${r.turns ?? 0} turns · ${r.sessions ?? 0} sess`,
+      );
+      return `<div class="fw-bar-row"><div class="fw-bar-head"><span><strong>${esc(r.repo)}</strong></span><span class="fw-mono">${statText}</span></div><div class="fw-bar-track"><div class="fw-bar-fill repo" style="width:${pct}%"></div></div></div>`;
     })
     .join("");
 
   const thrashRows = (ledger.thrash_alerts || [])
-    .map(
-      (al) =>
-        `<tr><td><span class="fw-badge warn">${esc(al.kind)}</span></td><td>${esc(al.agent)}</td><td class="fw-mono">${esc(al.target)}</td><td class="fw-mono">${esc(al.count)}</td><td>${esc(al.summary)}</td></tr>`,
-    )
+    .map((al) => {
+      const meta = thrashKindMeta(al.kind);
+      const kindCell =
+        language() !== "en" && meta
+          ? `<span class="fw-badge warn">${esc(meta.titleKo)}</span><div class="fw-mono">${esc(al.kind)}</div>`
+          : `<span class="fw-badge warn">${esc(al.kind)}</span>`;
+      const tipHtml =
+        language() !== "en" && meta
+          ? `<div class="fw-guide">${esc(meta.tipKo)}</div>`
+          : "";
+      return `<tr><td>${kindCell}</td><td>${esc(al.agent)}</td><td class="fw-mono">${esc(al.target)}</td><td class="fw-mono fw-num">${esc(al.count)}</td><td>${esc(al.summary)}${tipHtml}</td></tr>`;
+    })
     .join("");
+
+  const tokenLegend = `<div class="fw-legend"><span class="fw-badge ok">Exact</span> ${t("실측 토큰 (로그 원문 집계)", "Exact tokens from logs")} · <span class="fw-badge medium">Est.</span> ${t("추정 토큰 (텍스트 길이 환산)", "Estimated from text length")}</div>`;
 
   return (
     summaryCards +
     section(
-      `30일 활동 히트맵 (${ledger.days ?? 30}d)`,
+      `30일 활동 히트맵 (최근 ${ledger.days ?? 30}일)`,
       `30-Day Activity Heatmap (${ledger.days ?? 30}d)`,
       `<div class="button-row" style="padding:8px 0"><button type="button" class="button" id="fw-refresh">${t("원장 새로고침", "Refresh Ledger")}</button></div>` +
         `<div class="fw-heatmap-wrap">${renderLedgerHeatmapSvg(ledger.heatmap)}</div>`,
-      `${(ledger.heatmap || []).length} days`,
+      t(
+        `최근 ${(ledger.heatmap || []).length}일`,
+        `${(ledger.heatmap || []).length} days`,
+      ),
     ) +
     section(
-      "에이전트별 토큰 · 턴 점유 (Exact vs Est.)",
+      "에이전트별 토큰 · 턴 점유 (실측 / 추정)",
       "Per-Agent Token & Turn Share (Exact vs Est.)",
-      agentBars ||
-        `<div class="empty">${t("집계된 에이전트 세션이 없습니다.", "No agent sessions recorded in this window.")}</div>`,
+      tokenLegend +
+        (agentBars ||
+          emptyStateCard(
+            "집계된 에이전트 세션이 없습니다",
+            "No agent sessions recorded in this window",
+            "Claude Code, Codex, Cursor 등을 사용한 뒤 '원장 새로고침'을 눌러 에이전트별 토큰 점유를 확인하세요.",
+            "After using Claude Code, Codex, or Cursor, click 'Refresh Ledger' to inspect token usage by agent.",
+          )),
     ) +
     section(
       "저장소별 활동 점유",
       "Per-Repository Activity Share",
       repoBars ||
-        `<div class="empty">${t("집계된 저장소 활동이 없습니다.", "No repository activity recorded in this window.")}</div>`,
+        emptyStateCard(
+          "집계된 저장소 활동이 없습니다",
+          "No repository activity recorded in this window",
+          "로컬 프로젝트에서 에이전트 세션이 기록되면 저장소별 토큰·턴 점유가 자동으로 표시됩니다.",
+          "Repository token and turn shares appear automatically once local agent sessions are recorded.",
+        ),
     ) +
     section(
       "헛도는 루프 경보 (Thrash Alerts)",
       "Spin-Loop & Edit-Oscillation Thrash Alerts",
-      `<table class="fw-table"><thead><tr><th>${t("유형", "Kind")}</th><th>${t("에이전트", "Agent")}</th><th>${t("대상", "Target")}</th><th>${t("횟수", "Count")}</th><th>${t("요약", "Summary")}</th></tr></thead><tbody>${thrashRows || `<tr><td colspan="5" class="empty">${t("탐지된 헛도는 루프가 없습니다.", "No thrash loops detected.")}</td></tr>`}</tbody></table>`,
-      `${(ledger.thrash_alerts || []).length} alerts`,
+      `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("유형", "Kind")}</th><th>${t("에이전트", "Agent")}</th><th>${t("대상", "Target")}</th><th>${t("횟수", "Count")}</th><th>${t("요약", "Summary")}</th></tr></thead><tbody>${thrashRows || `<tr><td colspan="5">${emptyStateCard("탐지된 헛도는 루프가 없습니다", "No thrash loops detected", "같은 도구가 연속 실패하거나 파일을 번갈아 덮어쓰는 루프가 생기면 여기에 경보와 해결 팁이 표시됩니다.", "Spin-loop tool failures and file edit oscillations will be flagged here automatically.")}</td></tr>`}</tbody></table></div>`,
+      t(
+        `경보 ${(ledger.thrash_alerts || []).length}건`,
+        `${(ledger.thrash_alerts || []).length} alerts`,
+      ),
     )
   );
 }
 function renderFirewallGc() {
   const gc = firewallState.gc;
   const busy = Boolean(gc?.busy?.is_busy);
+  const busySessions = (gc?.busy?.sessions || [])
+    .map((s) => s.label || s.source)
+    .filter(Boolean);
+  const sessionListText = busySessions.length
+    ? t(
+        `감지된 활성 세션: ${esc(busySessions.join(", "))} · 작업 중인 AI 세션을 모두 종료하면 정리가 자동으로 열립니다.`,
+        `Active sessions: ${esc(busySessions.join(", "))} · Cleanup unlocks automatically once all AI sessions exit.`,
+      )
+    : t(
+        "작업 중인 AI 세션을 모두 종료하면 정리가 자동으로 열립니다.",
+        "Cleanup is fail-closed locked while coding agents are active.",
+      );
   const lockBanner = busy
-    ? `<div class="fw-banner"><span class="fw-badge warn">[LOCK] ${t("활성 AI 세션 보호 중", "Active AI Sessions Protected")} (${(gc.busy.sessions || []).length})</span><span>${t("진행 중인 에이전트 작업 보호를 위해 정리가 자동 잠금됩니다.", "Cleanup is fail-closed locked while coding agents are active.")}</span></div>`
+    ? `<div class="fw-banner"><span class="fw-badge warn">[LOCK] ${t("활성 AI 세션 보호 중", "Active AI Sessions Protected")} (${(gc.busy.sessions || []).length})</span><span>${sessionListText}</span></div>`
     : `<div class="fw-banner"><span class="fw-badge ok">IDLE</span><span>${t("활성 세션 없음 · 휴지통 우선 정리 가능", "No active sessions · Safe to move to Recycle Bin")}</span></div>`;
   const rows = (gc?.candidates || [])
     .slice(0, 40)
     .map(
       (c) =>
-        `<tr><td>${esc(c.label)}</td><td><span class="fw-badge info">${c.stage === "stage1_safe_cache" ? "Stage 1" : "Stage 2"}</span></td><td class="fw-mono">${formatBytes(c.bytes)}</td><td class="fw-mono">${c.age_minutes}m</td></tr>`,
+        `<tr><td>${esc(c.label)}</td><td><span class="fw-badge info fw-num">${c.stage === "stage1_safe_cache" ? t("1단계", "Stage 1") : t("2단계", "Stage 2")}</span></td><td class="fw-mono fw-num">${formatBytes(c.bytes)}</td><td class="fw-mono fw-num">${formatDuration(c.age_minutes)}</td></tr>`,
     )
     .join("");
+  const totalBytes = Number(gc?.total_bytes ?? 0);
+  const stage1Bytes = Number(gc?.stage1_bytes ?? 0);
+  const stage2Bytes = Math.max(0, totalBytes - stage1Bytes);
+  const s1Pct = totalBytes > 0 ? Math.round((stage1Bytes / totalBytes) * 100) : 0;
+  const s2Pct = totalBytes > 0 ? Math.max(0, 100 - s1Pct) : 0;
+  const gcCompareBar = `<div class="fw-gc-bar-box"><div class="fw-posture-head"><span>${t("회수 가능 용량 비교 (1단계 안전 캐시 vs 전체)", "Reclaimable Share (Stage 1 Safe Cache vs Total)")}</span><span class="fw-mono fw-num">${t(`1단계 ${formatBytes(stage1Bytes)} (${s1Pct}%) · 2단계 ${formatBytes(stage2Bytes)}`, `Stage 1: ${formatBytes(stage1Bytes)} (${s1Pct}%) · Stage 2: ${formatBytes(stage2Bytes)}`)}</span></div><div class="fw-posture-bar"><div class="fw-posture-seg safe" style="width:${s1Pct}%"></div><div class="fw-posture-seg info" style="width:${s2Pct}%"></div></div></div>`;
   return (
     lockBanner +
     section(
@@ -1052,9 +1245,13 @@ function renderFirewallGc() {
     section(
       "정리 대상 미리보기 (Dry-Run 기본)",
       "Reclaimable Candidates (Dry-Run Default)",
-      `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-gc-preview">${t("Dry-Run 미리보기", "Dry-Run Preview")}</button><button type="button" class="button primary" id="fw-gc-apply" ${busy ? "disabled" : ""}>${t("안전 캐시 정리 실행", "Clean Safe Cache")}</button></div>` +
-        `<table class="fw-table"><thead><tr><th>${t("대상", "Target")}</th><th>${t("단계", "Stage")}</th><th>${t("크기", "Size")}</th><th>${t("경과", "Age")}</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">${t("정리 가능한 오래된 캐시가 없습니다.", "No eligible stale cache items found.")}</td></tr>`}</tbody></table>`,
-      `Total: ${formatBytes(gc?.total_bytes ?? 0)} (Stage 1: ${formatBytes(gc?.stage1_bytes ?? 0)})`,
+      gcCompareBar +
+        `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-gc-preview">${t("Dry-Run 미리보기", "Dry-Run Preview")}</button><button type="button" class="button primary" id="fw-gc-apply" ${busy ? "disabled" : ""}>${t("안전 캐시 정리 실행", "Clean Safe Cache")}</button></div>` +
+        `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("대상", "Target")}</th><th>${t("단계", "Stage")}</th><th>${t("크기", "Size")}</th><th>${t("경과", "Age")}</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">${t("정리 가능한 오래된 캐시가 없습니다.", "No eligible stale cache items found.")}</td></tr>`}</tbody></table></div>`,
+      t(
+        `총 ${formatBytes(gc?.total_bytes ?? 0)} (1단계: ${formatBytes(gc?.stage1_bytes ?? 0)})`,
+        `Total: ${formatBytes(gc?.total_bytes ?? 0)} (Stage 1: ${formatBytes(gc?.stage1_bytes ?? 0)})`,
+      ),
     )
   );
 }
@@ -1087,17 +1284,17 @@ function renderFirewallRewind() {
     .slice(0, 20)
     .map(
       (s) =>
-        `<tr><td class="fw-mono">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore</span>` : ""}</td><td class="fw-mono">${esc(s.file_count ?? 0)}</td><td class="fw-mono">${formatBytes(s.total_bytes ?? 0)}</td></tr>`,
+        `<tr><td class="fw-mono fw-num">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore</span>` : ""}</td><td class="fw-mono fw-num">${esc(s.file_count ?? 0)}</td><td class="fw-mono fw-num">${formatBytes(s.total_bytes ?? 0)}</td></tr>`,
     )
     .join("");
   return (
     section(
       "Rewind 작업폴더 타임머신 (.git 무오염 CAS)",
       "Rewind Working-Tree Time Machine (.git-Untouched CAS)",
-      `<div class="fw-banner"><span class="fw-badge ok">CAS</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(rw.workspace || "workspace")}</strong> · ${snaps.length} ${t("스냅샷", "snapshot(s)")}</span></div>` +
+      `<div class="fw-banner"><span class="fw-badge ok">CAS</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(rw.workspace || "workspace")}</strong> · ${t(`스냅샷 ${snaps.length}개`, `${snaps.length} snapshot(s)`)}</span></div>` +
         `<div class="button-row" style="padding:10px 0"><button type="button" class="button primary" id="fw-rewind-save">${t("지금 빠른 스냅샷 저장", "Quick Save Snapshot")}</button><button type="button" class="button" id="fw-refresh">${t("새로고침", "Refresh")}</button></div>` +
-        `<table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">${t("저장된 Rewind 스냅샷이 없습니다.", "No Rewind snapshots saved yet.")}</td></tr>`}</tbody></table>`,
-      `${snaps.length} snap(s)`,
+        `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th></tr></thead><tbody>${rows || `<tr><td colspan="4">${emptyStateCard("저장된 Rewind 스냅샷이 없습니다", "No Rewind snapshots saved yet", "Git 이력을 건드리지 않고 현재 작업폴더 시점을 보존합니다. 위의 '지금 빠른 스냅샷 저장'을 눌러 첫 안전 시점을 만들어 보세요.", "Preserve your working tree without touching .git history. Click 'Quick Save Snapshot' above to create your first restore point.")}</td></tr>`}</tbody></table></div>`,
+      t(`스냅샷 ${snaps.length}개`, `${snaps.length} snap(s)`),
     ) +
     section(
       "MCP Proxy (stdio 실시간 방화벽) 래퍼 설정 스니펫",
@@ -1118,16 +1315,16 @@ function renderFirewallTimeMachine() {
     .slice(0, 20)
     .map(
       (s) =>
-        `<tr><td class="fw-mono">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore-safety</span>` : ""}</td><td class="fw-mono">${esc(s.file_count ?? 0)}</td><td class="fw-mono">${formatBytes(s.total_bytes ?? 0)}</td><td><button type="button" class="button" data-tm-restore="${esc(s.id)}">${t("안전 롤백", "Safe Rollback")}</button></td></tr>`,
+        `<tr><td class="fw-mono fw-num">${esc(s.id)}</td><td>${esc(s.label || "")}${s.pre_restore ? ` <span class="fw-badge info">pre-restore-safety</span>` : ""}</td><td class="fw-mono fw-num">${esc(s.file_count ?? 0)}</td><td class="fw-mono fw-num">${formatBytes(s.total_bytes ?? 0)}</td><td><button type="button" class="button" data-tm-restore="${esc(s.id)}">${t("안전 롤백", "Safe Rollback")}</button></td></tr>`,
     )
     .join("");
   return section(
     "TimeMachine 워킹트리 스냅샷 & 1초 롤백",
     "TimeMachine Working-Tree Snapshots & 1-Second Rollback",
-    `<div class="fw-banner"><span class="fw-badge ok">CAS · 8MiB/64MiB</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(tm.workspace || "workspace")}</strong> · ${snaps.length} ${t("스냅샷", "snapshot(s)")} · ${t("롤백 시 pre-restore-safety 자동 백업", "Auto pre-restore-safety backup on rollback")}</span></div>` +
+    `<div class="fw-banner"><span class="fw-badge ok">CAS · 8MiB/64MiB</span><span>${t("대상 워크스페이스", "Workspace")}: <strong class="fw-mono">${esc(tm.workspace || "workspace")}</strong> · ${t(`스냅샷 ${snaps.length}개`, `${snaps.length} snapshot(s)`)} · ${t("롤백 시 직전 상태(pre-restore-safety) 자동 백업", "Auto pre-restore-safety backup on rollback")}</span></div>` +
       `<div class="button-row" style="padding:10px 0"><button type="button" class="button primary" id="fw-tm-snapshot">${t("지금 타임머신 스냅샷 생성", "Create TimeMachine Snapshot")}</button><button type="button" class="button" id="fw-refresh">${t("새로고침", "Refresh")}</button></div>` +
-      `<table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="empty">${t("저장된 TimeMachine 스냅샷이 없습니다.", "No TimeMachine snapshots saved yet.")}</td></tr>`}</tbody></table>`,
-    `${snaps.length} snap(s)`,
+      `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("스냅샷 ID", "Snapshot ID")}</th><th>${t("라벨", "Label")}</th><th>${t("파일 수", "Files")}</th><th>${t("크기", "Size")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="5">${emptyStateCard("저장된 타임머신 스냅샷이 없습니다", "No TimeMachine snapshots saved yet", "위의 '지금 타임머신 스냅샷 생성'을 누르면 현재 코드를 안전하게 저장하며, 롤백 시에도 직전 상태(pre-restore-safety)가 자동 백업됩니다.", "Click 'Create TimeMachine Snapshot' above to save your working tree safely. Every rollback automatically creates a pre-restore-safety backup first.")}</td></tr>`}</tbody></table></div>`,
+    t(`스냅샷 ${snaps.length}개`, `${snaps.length} snap(s)`),
   );
 }
 function renderFirewallPortWatch() {
@@ -1139,6 +1336,23 @@ function renderFirewallPortWatch() {
     ports: [],
   };
   const ports = pw.ports || [];
+  const totalCount = pw.total_count || 0;
+  const highCount = pw.high_count || 0;
+  const medCount = pw.medium_count || 0;
+  const safeCount = pw.safe_count || 0;
+  const protectedCount = ports.filter((p) => p.protected).length;
+  const ratioDenom = Math.max(1, totalCount);
+  const safePct = totalCount ? Math.round((safeCount / ratioDenom) * 100) : 100;
+  const medPct = totalCount ? Math.round((medCount / ratioDenom) * 100) : 0;
+  const highPct = totalCount ? Math.max(0, 100 - safePct - medPct) : 0;
+  const portKpiBar =
+    `<div class="fw-kpi-grid">` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("전체 리스닝 포트", "Listening Ports")}</div><div class="fw-kpi-value">${totalCount}</div><div class="fw-kpi-sub">${t("소켓 오픈 0건", "Zero sockets opened")}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("외부 노출 (HIGH)", "Exposed (HIGH)")}</div><div class="fw-kpi-value ${highCount > 0 ? "risk" : "safe"}">${highCount}</div><div class="fw-kpi-sub">${t(highCount > 0 ? "0.0.0.0 / :: 주의" : "외부 노출 없음", highCount > 0 ? "0.0.0.0 / :: exposed" : "No wildcards")}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("로컬 격리 (SAFE)", "Local Only (SAFE)")}</div><div class="fw-kpi-value safe">${safeCount}</div><div class="fw-kpi-sub">${t("127.0.0.1 / ::1", "Loopback isolated")}</div></div>` +
+    `<div class="fw-kpi-card"><div class="fw-kpi-label">${t("자동 보호 (Protected)", "Auto-Protected")}</div><div class="fw-kpi-value">${protectedCount}</div><div class="fw-kpi-sub">${t("종료 하드 차단", "Kill-protected")}</div></div>` +
+    `</div>` +
+    `<div class="fw-posture-wrap"><div class="fw-posture-head"><span>${t("로컬 격리 vs 외부 노출 비율", "Local Isolation vs External Exposure")}</span><span class="fw-num">${t(`안전 ${safePct}% · 외부 노출 ${highPct}%`, `${safePct}% Safe · ${highPct}% Exposed`)}</span></div><div class="fw-posture-bar"><div class="fw-posture-seg safe" style="width:${safePct}%"></div><div class="fw-posture-seg warn" style="width:${medPct}%"></div><div class="fw-posture-seg risk" style="width:${highPct}%"></div></div></div>`;
   const rows = ports
     .slice(0, 60)
     .map((p) => {
@@ -1155,16 +1369,23 @@ function renderFirewallPortWatch() {
       const action = p.protected
         ? `<button type="button" class="button" disabled title="ERR_PROTECTED_PROCESS">${t("보호됨", "Protected")}</button>`
         : `<button type="button" class="button" data-portwatch-kill="${esc(p.pid)}">${t("안전 종료", "Terminate")}</button>`;
-      return `<tr><td>${badge}</td><td class="fw-mono">${esc(p.protocol || "TCP")}</td><td class="fw-mono">${esc(p.local_addr || "")}:${esc(p.port ?? 0)}</td><td class="fw-mono">${esc(p.pid ?? 0)}</td><td>${esc(p.process_name || "")}${prot}</td><td class="fw-mono">${esc(p.memory_kb ?? 0)} KB</td><td>${action}</td></tr>`;
+      const riskGuide =
+        risk === "high"
+          ? `<div class="fw-guide">${t("외부 네트워크(0.0.0.0/::)로 열려 있음 — 불필요한 개발 서버라면 우측 '안전 종료' 또는 127.0.0.1로 바인딩하세요.", esc(p.reason || "Exposed on 0.0.0.0/:: — terminate if unused or bind to 127.0.0.1."))}</div>`
+          : "";
+      return `<tr><td class="fw-num">${badge}</td><td class="fw-mono fw-num">${esc(p.protocol || "TCP")}</td><td class="fw-mono fw-num">${esc(p.local_addr || "")}:${esc(p.port ?? 0)}</td><td class="fw-mono fw-num">${esc(p.pid ?? 0)}</td><td>${esc(p.process_name || "")}${prot}${riskGuide}</td><td class="fw-mono fw-num">${formatKb(p.memory_kb)}</td><td>${action}</td></tr>`;
     })
     .join("");
-  return section(
-    "PortWatch 로컬 리스닝 포트 & 좀비 서버 레이더",
-    "PortWatch Local Listening Port & Zombie Server Radar",
-    `<div class="fw-banner"><span class="fw-badge ${pw.high_count ? "high" : "ok"}">${pw.high_count || 0} HIGH</span><span>${t("전체", "Total")}: ${pw.total_count || 0} · MED: ${pw.medium_count || 0} · SAFE: ${pw.safe_count || 0} · ${t("소켓 오픈 0건 · 보호 프로세스 종료 하드 차단(ERR_PROTECTED_PROCESS)", "Zero sockets opened · Protected processes hard-blocked (ERR_PROTECTED_PROCESS)")}</span></div>` +
-      `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-refresh">${t("포트 재스캔", "Rescan Ports")}</button></div>` +
-      `<table class="fw-table"><thead><tr><th>${t("위험도", "Risk")}</th><th>${t("프로토콜", "Proto")}</th><th>${t("바인딩 주소", "Local Bind")}</th><th>PID</th><th>${t("프로세스", "Process")}</th><th>${t("메모리", "Memory")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="empty">${t("감지된 리스닝 포트가 없습니다.", "No listening ports detected.")}</td></tr>`}</tbody></table>`,
-    `${pw.total_count || 0} port(s)`,
+  return (
+    portKpiBar +
+    section(
+      "PortWatch 로컬 리스닝 포트 & 좀비 서버 레이더",
+      "PortWatch Local Listening Port & Zombie Server Radar",
+      `<div class="fw-banner"><span class="fw-badge ${pw.high_count ? "high" : "ok"}">${pw.high_count || 0} HIGH</span><span>${t("전체", "Total")}: ${pw.total_count || 0} · ${t("주의", "MED")}: ${pw.medium_count || 0} · ${t("안전", "SAFE")}: ${pw.safe_count || 0} · ${t("핵심 시스템·OpenBot·Herdr 프로세스는 실수로 꺼지지 않도록 자동 보호됩니다.", "Zero sockets opened · Protected processes hard-blocked (ERR_PROTECTED_PROCESS)")}</span></div>` +
+        `<div class="button-row" style="padding:10px 0"><button type="button" class="button" id="fw-refresh">${t("포트 재스캔", "Rescan Ports")}</button></div>` +
+        `<div class="fw-table-wrap" tabindex="0"><table class="fw-table"><thead><tr><th>${t("위험도", "Risk")}</th><th>${t("프로토콜", "Proto")}</th><th>${t("바인딩 주소", "Local Bind")}</th><th>PID</th><th>${t("프로세스", "Process")}</th><th>${t("메모리", "Memory")}</th><th>${t("작업", "Action")}</th></tr></thead><tbody>${rows || `<tr><td colspan="7">${emptyStateCard("감지된 로컬 리스닝 포트가 없습니다", "No listening ports detected", "외부(0.0.0.0/::)로 열린 개발 서버나 좀비 포트가 발견되면 위험도와 함께 표시됩니다. 서버 실행 후 위의 '포트 재스캔'을 눌러 확인하세요.", "Local listening ports and 0.0.0.0/:: exposures will appear here. Click 'Rescan Ports' after starting a dev server.")}</td></tr>`}</tbody></table></div>`,
+      t(`포트 ${pw.total_count || 0}개`, `${pw.total_count || 0} port(s)`),
+    )
   );
 }
 function render() {
@@ -1181,18 +1402,28 @@ function render() {
     .filter((p) => dockPageIds.has(p[0]))
     .map(
       (p) =>
-        `<button class="${p[0] === current ? "active" : ""}" data-page="${p[0]}" ${p[0] === current ? 'aria-current="page"' : ""}><span class="nav-icon">${p[1]}</span>${t(p[2], p[3])}</button>`,
+        `<button type="button" class="${p[0] === current ? "active" : ""}" data-page="${p[0]}" ${p[0] === current ? 'aria-current="page"' : ""}><span class="nav-icon">${p[1]}</span>${t(p[2], p[3])}</button>`,
     )
     .join("");
   const fwNav = pages
     .filter((p) => !dockPageIds.has(p[0]))
     .map(
       (p) =>
-        `<button class="${p[0] === current ? "active" : ""}" data-page="${p[0]}" ${p[0] === current ? 'aria-current="page"' : ""}><span class="nav-icon">${p[1]}</span>${t(p[2], p[3])}</button>`,
+        `<button type="button" class="${p[0] === current ? "active" : ""}" data-page="${p[0]}" ${p[0] === current ? 'aria-current="page"' : ""}><span class="nav-icon">${p[1]}</span>${t(p[2], p[3])}</button>`,
     )
     .join("");
   $("navigation").innerHTML =
     `<div class="nav-group">DOCK</div>${dockNav}<div class="nav-group">FIREWALL</div>${fwNav}`;
+  if (
+    typeof window !== "undefined" &&
+    window.innerWidth &&
+    window.innerWidth <= 720
+  ) {
+    const activeBtn = document.querySelector("#navigation button.active");
+    if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+      activeBtn.scrollIntoView({ inline: "center", block: "nearest" });
+    }
+  }
   $("page-title").textContent = t(info[2], info[3]);
   $("breadcrumb").textContent = t(info[2], info[3]);
   $("page-description").textContent = t(info[4], info[5]);

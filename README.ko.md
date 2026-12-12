@@ -7,7 +7,7 @@
     <a href="README.ko.md"><strong>한국어</strong></a>
   </p>
   <p>
-    <em>순수 Rust + Win32 네이티브 독에 10대 AI 코딩 에이전트(Claude Code · Codex · Cursor · Antigravity · OpenCode · Devin · Windsurf · Cline · Roo Code · Aider/Continue) 권한 감사, MCP·스킬 공급망 스캐너, Git 시크릿·과금 차단 가드, 활성 세션 보호 캐시 정리, 내장 에이전트 원장(`AgentLedger`)을 통합한 100% 오프라인 · 무텔레메트리 오픈소스 도구입니다.</em>
+    <em>10대 AI 코딩 에이전트를 오프라인으로 지켜주는 순수 Rust + Win32 네이티브 데스크톱 독입니다.</em>
   </p>
   <p>
     <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10초 데모 영상" />
@@ -16,6 +16,10 @@
     <sub><a href="docs/media/aegisdock-hero.mp4">1280×720 H.264 데모 보기 (167 KB)</a> · 100% 합성 배경, 실제 바탕화면·개인정보 미포함.</sub>
   </p>
 </div>
+
+- **10대 에이전트 통합 방화벽**: Claude Code·Codex·Cursor·Antigravity·OpenCode·Devin·Windsurf·Cline·Roo Code·Aider/Continue의 권한, MCP·스킬 공급망, Git 푸시 시크릿을 오프라인으로 점검합니다.
+- **실수 방지 안전장치**: 활성 AI 세션이 있으면 캐시 정리를 자동 잠그고, `.git`을 건드리지 않는 1초 타임머신 롤백과 `0.0.0.0`/`::` 노출 포트 감시를 제공합니다.
+- **초경량·무텔레메트리**: WebView2 없이 순수 Win32로 동작하며(`v0.2.0` 기준 유휴 Private Memory `2.73 MB`, 9대 방화벽 통합 `v0.4.0` 실측 상주 메모리 `~14.6 MB`), 외부 통신과 소켓 오픈이 0건입니다.
 
 ---
 
@@ -33,7 +37,7 @@
 | 내장 멀티 에이전트 토큰 원장·30일 히트맵·스래시 루프 탐지 (`aegis-ledger`) | ✓ | — | — |
 | 단일 `Setup.exe` & 포터블 ZIP (Python/Node 런타임 불필요) | ✓ | ✓ | — |
 
-## 내장 7대 AI 에이전트 방화벽 & 안전장치 (v0.4.0)
+## 내장 9대 AI 에이전트 방화벽 & 안전장치 (v0.4.0)
 
 1. **10대 에이전트 권한 감사 (`aegis-audit`)**
    - **Claude Code · Codex · Cursor · Antigravity(`agy`) · OpenCode · Devin · Windsurf · Cline · Roo Code · Aider / Continue** 설정을 읽기 전용으로 점검합니다.
@@ -74,10 +78,12 @@
 | **릴리스 바이너리 (x64)** | 22.42 MB + 2.42 MB | **22.27 MB** (내장 16종 OFL 폰트 20.7 MB 포함) + **2.36 MB** | `target/x86_64-pc-windows-msvc/release` LTO + strip |
 | **네트워크 소켓** | 0 bytes | **TCP 0 / UDP 0** | `Get-NetTCPConnection` + `Get-NetUDPEndpoint` |
 
+> **참고 (`v0.4.0`)**: 9대 방화벽 기능을 모두 포함한 `v0.4.0` 상주 독(`aegis-dock.exe`) 실측 메모리는 **`~14.6 MB`**이며, 유휴 시 WebView2 자식 프로세스와 네트워크 소켓은 여전히 0건입니다.
+
 ## 설치 및 빠른 시작
 
-- **설치 파일**: `AegisDock-0.3.0-Setup.exe` (관리자 권한 불필요, 사용자 단위 설치)
-- **포터블 압축**: `AegisDock-0.3.0-win64-portable.zip` (압축 해제 후 `aegis-dock.exe` 실행)
+- **설치 파일**: `AegisDock-0.4.0-Setup.exe` (관리자 권한 불필요, 사용자 단위 설치)
+- **포터블 압축**: `AegisDock-0.4.0-win64-portable.zip` (압축 해제 후 `aegis-dock.exe` 실행)
 - **자동 설정 마이그레이션**: 기존 `%APPDATA%\JHJDock\config.toml`이 있으면 첫 실행 시 원본을 건드리지 않고 `%APPDATA%\AegisDock\config.toml`로 무손실 자동 복사합니다.
 
 ### 소스 빌드 및 검증 명령
