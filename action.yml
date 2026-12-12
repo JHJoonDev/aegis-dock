@@ -1,0 +1,81 @@
+name: "AegisGuard — Offline MCP, Skill & Git Secret Firewall"
+author: "JHJoonDev"
+description: "100% offline Rust firewall for AI coding agents — scans MCP configs, SKILL.md prompt-injection risks, and Git secrets/billing leaks across Linux, macOS, and Windows."
+branding:
+  icon: "shield"
+  color: "gray-dark"
+
+inputs:
+  mode:
+    description: "Scan mode: all | mcp-guard | git-guard"
+    required: false
+    default: "all"
+  path:
+    description: "Target repository or workspace directory to scan"
+    required: false
+    default: "."
+  git-range:
+    description: "Git commit range to inspect (e.g. HEAD or origin/main..HEAD)"
+    required: false
+    default: "HEAD"
+  fail-on-high:
+    description: "Fail the workflow if mcp-guard reports any High-severity findings (true | false)"
+    required: false
+    default: "true"
+  json:
+    description: "Emit JSON output instead of human-readable summary (true | false)"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Build and Run AegisGuard
+      shell: bash
+      env:
+        AEGIS_ACTION_PATH: ${{ github.action_path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_GIT_RANGE: ${{ inputs.git-range }}
+        INPUT_FAIL_ON_HIGH: ${{ inputs.fail-on-high }}
+        INPUT_JSON: ${{ inputs.json }}
+      run: |
+        set -euo pipefail
+
+        case "${INPUT_MODE}" in
+          all|mcp-guard|git-guard) ;;
+          *)
+            echo "::error::Invalid mode '${INPUT_MODE}'. Expected one of: all, mcp-guard, git-guard."
+            exit 2
+            ;;
+        esac
+
+        cargo build --release --locked --manifest-path "${AEGIS_ACTION_PATH}/Cargo.toml" -p aegis-guard
+
+        if [ -f "${AEGIS_ACTION_PATH}/target/release/aegis-guard.exe" ]; then
+          BIN="${AEGIS_ACTION_PATH}/target/release/aegis-guard.exe"
+        elif [ -x "${AEGIS_ACTION_PATH}/target/release/aegis-guard" ]; then
+          BIN="${AEGIS_ACTION_PATH}/target/release/aegis-guard"
+        else
+          echo "::error::aegis-guard release binary not found under ${AEGIS_ACTION_PATH}/target/release"
+          exit 2
+        fi
+
+        if [ "${INPUT_MODE}" = "all" ] || [ "${INPUT_MODE}" = "mcp-guard" ]; then
+          MCP_ARGS=("mcp-guard" "--path" "${INPUT_PATH}" "--no-home")
+          if [ "${INPUT_FAIL_ON_HIGH}" = "true" ]; then
+            MCP_ARGS+=("--fail-on-high")
+          fi
+          if [ "${INPUT_JSON}" = "true" ]; then
+            MCP_ARGS+=("--json")
+          fi
+          "${BIN}" "${MCP_ARGS[@]}"
+        fi
+
+        if [ "${INPUT_MODE}" = "all" ] || [ "${INPUT_MODE}" = "git-guard" ]; then
+          GIT_ARGS=("git-guard" "--repo" "${INPUT_PATH}" "--range" "${INPUT_GIT_RANGE}")
+          if [ "${INPUT_JSON}" = "true" ]; then
+            GIT_ARGS+=("--json")
+          fi
+          "${BIN}" "${GIT_ARGS[@]}"
+        fi

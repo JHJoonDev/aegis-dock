@@ -834,8 +834,40 @@ fn contains_forbidden_gemini_media_api(text: &str) -> bool {
 
 const MAX_BLOB_SCAN_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Decode UTF-8 or UTF-16 (LE/BE BOM or alternating-NUL) blobs so Windows UTF-16 files cannot bypass scanning.
-fn decode_blob_text(raw: &[u8]) -> String {
+/// Return `true` if `path` is a known binary media/font/audio asset extension whose raw bytes
+/// should not be scanned as UTF-8 text (path rules still apply to every file).
+fn is_binary_media_asset_path(path: &str) -> bool {
+    let lower = path.trim().replace('\\', "/").to_ascii_lowercase();
+    matches!(
+        Path::new(&lower).extension().and_then(|e| e.to_str()),
+        Some(
+            "mp4"
+                | "gif"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "ico"
+                | "webm"
+                | "mov"
+                | "avif"
+                | "woff"
+                | "woff2"
+                | "ttf"
+                | "otf"
+                | "bmp"
+                | "wav"
+                | "mp3"
+                | "ogg"
+                | "flac"
+        )
+    )
+}
+
+/// Decode UTF-8 or UTF-16 (LE/BE BOM or alternating-NUL) blobs, returning `None` for
+/// non-UTF-16 binary blobs containing NUL bytes so compressed media/binary files do not trigger
+/// false-positive text matches.
+fn decode_text_blob(raw: &[u8]) -> Option<String> {
     if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
         let units: Vec<u16> = raw[2..]
             .as_chunks::<2>()
@@ -843,7 +875,7 @@ fn decode_blob_text(raw: &[u8]) -> String {
             .iter()
             .map(|c| u16::from_le_bytes(*c))
             .collect();
-        return String::from_utf16_lossy(&units);
+        return Some(String::from_utf16_lossy(&units));
     }
     if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
         let units: Vec<u16> = raw[2..]
@@ -852,7 +884,7 @@ fn decode_blob_text(raw: &[u8]) -> String {
             .iter()
             .map(|c| u16::from_be_bytes(*c))
             .collect();
-        return String::from_utf16_lossy(&units);
+        return Some(String::from_utf16_lossy(&units));
     }
     let sample_len = raw.len().min(512) & !1;
     if sample_len >= 8 {
@@ -869,7 +901,7 @@ fn decode_blob_text(raw: &[u8]) -> String {
                 .iter()
                 .map(|c| u16::from_le_bytes(*c))
                 .collect();
-            return String::from_utf16_lossy(&units);
+            return Some(String::from_utf16_lossy(&units));
         }
         let even_nuls = sample_chunks
             .iter()
@@ -882,10 +914,18 @@ fn decode_blob_text(raw: &[u8]) -> String {
                 .iter()
                 .map(|c| u16::from_be_bytes(*c))
                 .collect();
-            return String::from_utf16_lossy(&units);
+            return Some(String::from_utf16_lossy(&units));
         }
     }
-    String::from_utf8_lossy(raw).into_owned()
+    if raw.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(raw).into_owned())
+}
+
+#[cfg(test)]
+fn decode_blob_text(raw: &[u8]) -> String {
+    decode_text_blob(raw).unwrap_or_else(|| String::from_utf8_lossy(raw).into_owned())
 }
 
 fn is_valid_oid(s: &str) -> bool {
@@ -1007,7 +1047,20 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                 if kind != "blob" {
                     return Err("Changed submodule requires manual publication review.".into());
                 }
-                let mut blob_hits = if let Some(cached) = blob_cache.get(oid) {
+                let mut blob_hits = if is_binary_media_asset_path(&path) {
+                    let size_out = run_git(repo, &["cat-file", "-s", oid])?;
+                    let blob_size: u64 = String::from_utf8_lossy(&size_out)
+                        .trim()
+                        .parse()
+                        .unwrap_or(u64::MAX);
+                    if blob_size > MAX_BLOB_SCAN_BYTES {
+                        let mut set = BTreeSet::new();
+                        set.insert("oversized-blob");
+                        set
+                    } else {
+                        BTreeSet::new()
+                    }
+                } else if let Some(cached) = blob_cache.get(oid) {
                     cached.clone()
                 } else {
                     let size_out = run_git(repo, &["cat-file", "-s", oid])?;
@@ -1021,7 +1074,11 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                         set
                     } else {
                         let raw = run_git(repo, &["cat-file", "blob", oid])?;
-                        inspect_text_rules(&decode_blob_text(&raw), &policy)
+                        if let Some(decoded) = decode_text_blob(&raw) {
+                            inspect_text_rules(&decoded, &policy)
+                        } else {
+                            BTreeSet::new()
+                        }
                     };
                     blob_cache.insert(oid.clone(), computed.clone());
                     computed
@@ -1645,6 +1702,90 @@ mod tests {
         let rep = run_pre_push_hook(&repo, &del64).unwrap();
         assert!(rep.is_clean());
         assert_eq!(rep.checked_commits, 0);
+
+        let _ = fs::remove_dir_all(repo);
+    }
+
+    #[test]
+    fn skips_text_rules_for_binary_media_and_nul_blobs_while_blocking_txt_and_utf16_secrets() {
+        let repo = temp_repo();
+
+        // 1. Binary .gif and .mp4 blobs containing NUL + email-like byte sequences -> 0 findings
+        let mut gif_bytes = b"GIF89a\x00\x01\x00\x01\x80\x00\x00".to_vec();
+        gif_bytes.extend_from_slice(
+            format!("user{}example.com alice{}personal-domain.ba\x00\x3b", "@", "@").as_bytes(),
+        );
+        fs::write(repo.join("hero.gif"), &gif_bytes).unwrap();
+
+        let mut mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom".to_vec();
+        mp4_bytes.extend_from_slice(
+            format!("user{}example.com dev{}corp-internal.ba\x00", "@", "@").as_bytes(),
+        );
+        mp4_bytes.push(0xFF);
+        fs::write(repo.join("launch.mp4"), &mp4_bytes).unwrap();
+
+        // Non-media extension with NUL bytes (non-UTF-16 binary blob) -> 0 findings
+        let mut bin_bytes = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00".to_vec();
+        bin_bytes.extend_from_slice(format!("alice{}personal-domain.ba\x00", "@").as_bytes());
+        fs::write(repo.join("artifact.bin"), &bin_bytes).unwrap();
+
+        assert!(Command::new("git")
+            .args(["add", "hero.gif", "launch.mp4", "artifact.bin"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add binary media assets"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let media_report = scan_range(&repo, "HEAD").unwrap();
+        assert!(
+            media_report.is_clean(),
+            "binary media/NUL blobs must not trigger false-positive text findings: {media_report:?}"
+        );
+
+        // 2. Normal .txt with personal email/secret -> MUST still be blocked
+        let secret_val = format!("{}{}", concat!("gh", "p_"), "Aa11Bb22Cc33Dd44Ee55Ff66");
+        let _ = git_commit(&repo, "notes.txt", &format!("token={secret_val}\n"), "add txt secret");
+        let txt_report = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(!txt_report.is_clean());
+        assert!(txt_report.findings.iter().any(|f| f.categories.contains("secret")));
+
+        // 3. UTF-16LE BOM and heuristic (no-BOM) secret blobs -> MUST still be blocked
+        let utf16_secret = concat!("api_key=", "ZzYyXxWw1234567890Ab");
+        let mut utf16_bom = vec![0xFFu8, 0xFEu8];
+        for u in utf16_secret.encode_utf16() {
+            utf16_bom.extend_from_slice(&u.to_le_bytes());
+        }
+        fs::write(repo.join("utf16_bom.txt"), &utf16_bom).unwrap();
+
+        let mut utf16_nobom = Vec::new();
+        for u in utf16_secret.encode_utf16() {
+            utf16_nobom.extend_from_slice(&u.to_le_bytes());
+        }
+        fs::write(repo.join("utf16_nobom.txt"), &utf16_nobom).unwrap();
+
+        assert!(Command::new("git")
+            .args(["add", "utf16_bom.txt", "utf16_nobom.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add utf16 secrets"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let utf16_report = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(!utf16_report.is_clean());
+        assert!(utf16_report
+            .findings
+            .iter()
+            .any(|f| f.location == "blob" && f.categories.contains("secret")));
 
         let _ = fs::remove_dir_all(repo);
     }

@@ -10,12 +10,31 @@
     <em>10대 AI 코딩 에이전트를 오프라인으로 지켜주는 순수 Rust + Win32 네이티브 데스크톱 독입니다.</em>
   </p>
   <p>
-    <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10초 데모 영상" />
+    <img src="docs/media/aegis-dock-launch-hero.gif" width="854" alt="AegisDock 15초 4샷 런치 필름: 네이티브 독, 모노크롬 방패 HUD, MCP·스킬 가드, Git 시크릿 가드, 활성 세션 보호 캐시 GC" />
   </p>
   <p>
-    <sub><a href="docs/media/aegisdock-hero.mp4">1280×720 H.264 데모 보기 (167 KB)</a> · 100% 합성 배경, 실제 바탕화면·개인정보 미포함.</sub>
+    <sub><a href="docs/media/aegis-dock-launch-16x9.mp4">1080p 16:9 런치 필름 원본 보기 (3.08 MB)</a> · 100% 합성 배경, 실제 바탕화면·개인정보 미포함.</sub>
   </p>
 </div>
+
+> ### 2트랙 빠른 시작 (Quick Start)
+>
+> **1. Windows 데스크톱 독 + 9대 방화벽 (`v0.4.0`)**
+> [GitHub Releases (`latest`)](https://github.com/JHJoonDev/aegis-dock/releases/latest)에서 SHA-256 해시 검증 바이너리 다운로드:
+> `AegisDock-0.4.0-Setup.exe` (관리자 권한 불필요 설치 파일) · `AegisDock-0.4.0-win64-portable.zip` (포터블 압축)
+>
+> **2. macOS / Linux / CI 개발자 (1줄 GitHub Action &amp; 크로스플랫폼 `aegis-guard` CLI)**
+>
+> ```yaml
+> # .github/workflows/aegis-guard.yml
+> - uses: JHJoonDev/aegis-dock@main
+> ```
+>
+> ```bash
+> cargo install --git https://github.com/JHJoonDev/aegis-dock aegis-guard
+> aegis-guard mcp-guard --path . --no-home --fail-on-high
+> aegis-guard git-guard --range HEAD
+> ```
 
 - **10대 에이전트 통합 방화벽**: Claude Code·Codex·Cursor·Antigravity·OpenCode·Devin·Windsurf·Cline·Roo Code·Aider/Continue의 권한, MCP·스킬 공급망, Git 푸시 시크릿을 오프라인으로 점검합니다.
 - **실수 방지 안전장치**: 활성 AI 세션이 있으면 캐시 정리를 자동 잠그고, `.git`을 건드리지 않는 1초 타임머신 롤백과 `0.0.0.0`/`::` 노출 포트 감시를 제공합니다.

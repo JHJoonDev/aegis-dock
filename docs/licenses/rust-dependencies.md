@@ -5,7 +5,7 @@ Includes resolved optional and target-specific packages; not all are linked into
 License expressions are package metadata, not a relicensing of those dependencies.
 Full upstream notices collected from the downloaded package archives: [rust-licenses.txt](rust-licenses.txt).
 
-> **v0.4.0 Delta**: Added internal first-party workspace crates `aegis-rewind` (`0.4.0`, `MIT`), `aegis-proxy` (`0.4.0`, `MIT`), `aegis-timemachine` (`0.4.0`, `MIT`), and `aegis-portwatch` (`0.4.0`, `MIT`). Zero external third-party crates were added; `GPL` / `AGPL` dependencies: `0`.
+> **v0.4.0 Delta**: Added internal first-party workspace crates `aegis-rewind` (`0.4.0`, `MIT`), `aegis-proxy` (`0.4.0`, `MIT`), `aegis-timemachine` (`0.4.0`, `MIT`), `aegis-portwatch` (`0.4.0`, `MIT`), and `aegis-guard` (`0.4.0`, `MIT`). Zero external third-party crates were added; `GPL` / `AGPL` dependencies: `0`.
 
 | Workspace Crate | Version | Declared license |
 |---|---|---|
@@ -23,6 +23,7 @@ Full upstream notices collected from the downloaded package archives: [rust-lice
 | `aegis-proxy` | 0.4.0 | MIT |
 | `aegis-timemachine` | 0.4.0 | MIT |
 | `aegis-portwatch` | 0.4.0 | MIT |
+| `aegis-guard` | 0.4.0 | MIT |
 | `aegis-app` | 0.4.0 | MIT |
 | `aegis-settings` | 0.4.0 | MIT |
 

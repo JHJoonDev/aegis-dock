@@ -174,9 +174,11 @@ fn read_text_safely(path: &Path) -> Option<String> {
     Some(decoded.trim_start_matches('\u{feff}').to_owned())
 }
 
-fn compact_path(path: &Path, home: &Path, workspace: Option<&Path>) -> String {
-    if let Ok(rel) = path.strip_prefix(home) {
-        return format!("~/{}", rel.to_string_lossy().replace('\\', "/"));
+fn compact_path(path: &Path, home: Option<&Path>, workspace: Option<&Path>) -> String {
+    if let Some(h) = home {
+        if let Ok(rel) = path.strip_prefix(h) {
+            return format!("~/{}", rel.to_string_lossy().replace('\\', "/"));
+        }
     }
     if let Some(ws) = workspace {
         if let Ok(rel) = path.strip_prefix(ws) {
@@ -199,34 +201,50 @@ pub fn scan_default(workspace: Option<&Path>) -> McpGuardReport {
     scan_with_roots(&home, appdata.as_deref(), workspace)
 }
 
+/// Scan only an isolated workspace root (without reading host home or AppData configs).
+pub fn scan_workspace_only(workspace: &Path) -> McpGuardReport {
+    scan_roots(None, None, Some(workspace))
+}
+
 /// Scan explicit home, AppData, and workspace roots for MCP and skill supply-chain risks.
 pub fn scan_with_roots(
     home: &Path,
     appdata: Option<&Path>,
     workspace: Option<&Path>,
 ) -> McpGuardReport {
-    let mut mcp_candidates: Vec<(&str, PathBuf)> = vec![
-        ("Claude Code", home.join(".claude.json")),
-        ("Claude Code", home.join(".claude").join("mcp.json")),
-        ("Codex", home.join(".codex").join("mcp.json")),
-        ("Cursor", home.join(".cursor").join("mcp.json")),
-        (
-            "Antigravity",
-            home.join(".gemini").join("antigravity-cli").join("mcp.json"),
-        ),
-        ("Antigravity", home.join(".gemini").join("settings.json")),
-        (
-            "OpenCode",
-            home.join(".config").join("opencode").join("opencode.json"),
-        ),
-        ("Devin", home.join(".devin").join("mcp.json")),
-        ("Devin", home.join(".devin").join("config.json")),
-        (
-            "Windsurf",
-            home.join(".codeium").join("windsurf").join("mcp_config.json"),
-        ),
-        ("Aider / Continue", home.join(".continue").join("config.json")),
-    ];
+    scan_roots(Some(home), appdata, workspace)
+}
+
+fn scan_roots(
+    home: Option<&Path>,
+    appdata: Option<&Path>,
+    workspace: Option<&Path>,
+) -> McpGuardReport {
+    let mut mcp_candidates: Vec<(&str, PathBuf)> = Vec::new();
+    if let Some(home) = home {
+        mcp_candidates.extend([
+            ("Claude Code", home.join(".claude.json")),
+            ("Claude Code", home.join(".claude").join("mcp.json")),
+            ("Codex", home.join(".codex").join("mcp.json")),
+            ("Cursor", home.join(".cursor").join("mcp.json")),
+            (
+                "Antigravity",
+                home.join(".gemini").join("antigravity-cli").join("mcp.json"),
+            ),
+            ("Antigravity", home.join(".gemini").join("settings.json")),
+            (
+                "OpenCode",
+                home.join(".config").join("opencode").join("opencode.json"),
+            ),
+            ("Devin", home.join(".devin").join("mcp.json")),
+            ("Devin", home.join(".devin").join("config.json")),
+            (
+                "Windsurf",
+                home.join(".codeium").join("windsurf").join("mcp_config.json"),
+            ),
+            ("Aider / Continue", home.join(".continue").join("config.json")),
+        ]);
+    }
 
     if let Some(app) = appdata {
         mcp_candidates.push((
@@ -286,10 +304,11 @@ pub fn scan_with_roots(
         findings.extend(scan_mcp_json_text(agent, &where_path, &text));
     }
 
-    let mut skill_roots = vec![
-        home.join(".agents").join("skills"),
-        home.join(".claude").join("skills"),
-    ];
+    let mut skill_roots = Vec::new();
+    if let Some(home) = home {
+        skill_roots.push(home.join(".agents").join("skills"));
+        skill_roots.push(home.join(".claude").join("skills"));
+    }
     if let Some(ws) = workspace {
         skill_roots.push(ws.join(".agents").join("skills"));
     }
@@ -1694,6 +1713,7 @@ mod tests {
 
         // Create and exclusively lock each Hard Denylist file on Windows (share_mode(0))
         // AND prove via thread-local open-attempt trap counter that File::open is never reached.
+        #[cfg(windows)]
         let mut _locks = Vec::new();
         TEST_FILE_OPEN_ATTEMPTS.with(|c| c.set(0));
         for name in denied_names {
@@ -1739,6 +1759,7 @@ mod tests {
         assert!(read_text_safely(&allowed).is_some());
         assert_eq!(TEST_FILE_OPEN_ATTEMPTS.with(|c| c.get()), 1);
 
+        #[cfg(windows)]
         drop(_locks);
         let _ = fs::remove_dir_all(root);
     }

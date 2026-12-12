@@ -17,12 +17,31 @@
     <em>Fast native Rust Windows dock with nine built-in offline firewalls for 10 AI coding agents — zero telemetry, zero open sockets.</em>
   </p>
   <p>
-    <img src="docs/media/aegisdock-hero.gif" width="854" alt="AegisDock 10-second demo: native dock, Obsidian Shield HUD, Git Secret Guard, and Session-Safe Cache GC" />
+    <img src="docs/media/aegis-dock-launch-hero.gif" width="854" alt="AegisDock 15-second 4-shot launch film: native dock, Obsidian Shield HUD, MCP/Skill Guard, Git Secret Guard, and Session-Safe Cache GC" />
   </p>
   <p>
-    <sub><a href="docs/media/aegisdock-hero.mp4">Watch full 1280×720 H.264 demo (167 KB)</a> · 100% synthetic backdrop, zero real desktop data.</sub>
+    <sub><a href="docs/media/aegis-dock-launch-16x9.mp4">Watch full 1080p 16:9 launch film (3.08 MB)</a> · 100% synthetic backdrop, zero real desktop data.</sub>
   </p>
 </div>
+
+> ### Quick Start (2 Tracks)
+>
+> **1. Windows Desktop Dock + 9 Built-In Firewalls (`v0.4.0`)**
+> Download verified binaries from [GitHub Releases (`latest`)](https://github.com/JHJoonDev/aegis-dock/releases/latest):
+> `AegisDock-0.4.0-Setup.exe` (per-user installer, no admin required) · `AegisDock-0.4.0-win64-portable.zip` (portable archive)
+>
+> **2. macOS / Linux / CI Developers (1-Line GitHub Action &amp; Cross-Platform `aegis-guard` CLI)**
+>
+> ```yaml
+> # .github/workflows/aegis-guard.yml
+> - uses: JHJoonDev/aegis-dock@main
+> ```
+>
+> ```bash
+> cargo install --git https://github.com/JHJoonDev/aegis-dock aegis-guard
+> aegis-guard mcp-guard --path . --no-home --fail-on-high
+> aegis-guard git-guard --range HEAD
+> ```
 
 - **10-Agent Guard**: Audits permissions, MCP servers, local skills, and Git pushes across Claude Code, Codex, Cursor, Antigravity, OpenCode, Devin, Windsurf, Cline, Roo Code, and Aider/Continue.
 - **Fail-Closed Safety**: Locks cache cleanup while AI sessions run, snapshots working trees without touching `.git`, and flags `0.0.0.0`/`::` exposed dev ports.

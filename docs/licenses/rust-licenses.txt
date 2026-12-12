@@ -46224,3 +46224,7 @@ Licensed under the MIT License. See the repository root LICENSE file.
 === aegis-portwatch 0.4.0 (MIT) ===
 --- LICENSE (workspace first-party crate) ---
 Licensed under the MIT License. See the repository root LICENSE file.
+
+=== aegis-guard 0.4.0 (MIT) ===
+--- LICENSE (workspace first-party crate) ---
+Licensed under the MIT License. See the repository root LICENSE file.

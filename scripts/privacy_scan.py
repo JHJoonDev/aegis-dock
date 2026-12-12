@@ -167,6 +167,63 @@ def font_metadata(data: bytes) -> list[str]:
     return []
 
 
+def gif_metadata(data: bytes) -> list[bytes]:
+    """Validate GIF87a/GIF89a container and extract comment/plain-text/application extension blocks."""
+    if len(data) < 14 or not data.startswith((b"GIF87a", b"GIF89a")):
+        raise ValueError("invalid GIF header")
+    offset = 13
+    lsd_packed = data[10]
+    if lsd_packed & 0x80:
+        offset += 3 * (1 << ((lsd_packed & 0x07) + 1))
+    if offset > len(data):
+        raise ValueError("truncated GIF global color table")
+    blocks: list[bytes] = []
+    while offset < len(data):
+        introducer = data[offset]
+        offset += 1
+        if introducer == 0x3B:  # Trailer
+            return blocks
+        if introducer == 0x2C:  # Image Descriptor + LZW raster sub-blocks
+            if offset + 9 > len(data):
+                raise ValueError("truncated GIF image descriptor")
+            packed = data[offset + 8]
+            offset += 9
+            if packed & 0x80:
+                offset += 3 * (1 << ((packed & 0x07) + 1))
+            if offset >= len(data):
+                raise ValueError("truncated GIF LZW header")
+            offset += 1  # LZW minimum code size
+            while offset < len(data):
+                size = data[offset]
+                offset += 1
+                if size == 0:
+                    break
+                if offset + size > len(data):
+                    raise ValueError("truncated GIF image sub-block")
+                offset += size
+            continue
+        if introducer == 0x21:  # Extension block
+            if offset >= len(data):
+                raise ValueError("truncated GIF extension")
+            label = data[offset]
+            offset += 1
+            chunks = []
+            while offset < len(data):
+                size = data[offset]
+                offset += 1
+                if size == 0:
+                    break
+                if offset + size > len(data):
+                    raise ValueError("truncated GIF extension sub-block")
+                chunks.append(data[offset:offset + size])
+                offset += size
+            if label in (0xFE, 0xFF, 0x01) and chunks:
+                blocks.append(b"".join(chunks))
+            continue
+        raise ValueError(f"unexpected GIF block 0x{introducer:02x}")
+    raise ValueError("missing GIF trailer")
+
+
 def inspect_text(text: str, terms: set[str]) -> list[tuple[int, str, str]]:
     found = []
     for line, value in enumerate(text.splitlines(), 1):
@@ -208,10 +265,10 @@ def scan_file(path: Path, terms: set[str]) -> list[tuple[int, str, str]]:
     if suffix in (".ttf", ".otf"):
         return inspect_text("\n".join(font_metadata(data)), terms)
     if suffix == ".gif":
-        if not data.startswith((b"GIF87a", b"GIF89a")):
-            raise ValueError("invalid GIF header")
-        ascii_runs = re.findall(rb"[\x20-\x7e]{6,}", data)
-        return inspect_text("\n".join(r.decode("ascii", errors="ignore") for r in ascii_runs), terms)
+        found = []
+        for block in gif_metadata(data):
+            found.extend(inspect_text(block.decode("utf-8", errors="replace"), terms))
+        return found
     if suffix == ".mp4":
         if len(data) < 12 or data[4:8] != b"ftyp":
             raise ValueError("invalid MP4 container")
@@ -244,6 +301,9 @@ def self_test() -> None:
     assert image_metadata(ico, ".ico") == png_metadata(png)
     exif_png = b"\x89PNG\r\n\x1a\n" + chunk(b"eXIf", b"synthetic") + chunk(b"IEND", b"")
     assert png_metadata(exif_png)[0][0] == "image-exif"
+    comment = private_path.encode()
+    gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00\x21\xfe" + bytes([len(comment)]) + comment + b"\x00\x3b"
+    assert b"Users" in gif_metadata(gif)[0]
     assert not allowed("src/real.rs", "profile-path", private_path, [])
     assert inspect_text("name = safe", set()) == []
     assert allowed("tests/demo.rs", "absolute-drive-path", private_path,

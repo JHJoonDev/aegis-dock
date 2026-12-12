@@ -17,6 +17,7 @@ members = [
     "crates/aegis-proxy",
     "crates/aegis-timemachine",
     "crates/aegis-portwatch",
+    "crates/aegis-guard",
 ]
 
 [workspace.package]

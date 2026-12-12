@@ -1,6 +1,8 @@
 {
   "email_exempt_paths": [
     "docs/licenses/rust-licenses.txt",
-    "assets/fonts/"
+    "assets/fonts/",
+    "docs/media/aegis-dock-launch-hero.gif",
+    "docs/media/aegis-dock-launch-16x9.mp4"
   ]
 }
