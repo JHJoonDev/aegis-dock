@@ -767,11 +767,6 @@ footer {
   color: var(--muted);
   font-size: 12px;
 }
-.divider {
-  height: 1px;
-  background: var(--line);
-  margin: 16px 0;
-}
 .search-row {
   display: flex;
   gap: 9px;
@@ -871,8 +866,7 @@ details .row {
   color: var(--status-warn);
   border-color: rgba(245, 158, 11, 0.35);
 }
-.fw-badge.high,
-.fw-badge.risk {
+.fw-badge.high {
   color: var(--status-risk);
   border-color: rgba(239, 68, 68, 0.4);
 }

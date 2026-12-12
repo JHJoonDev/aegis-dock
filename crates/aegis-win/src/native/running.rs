@@ -140,15 +140,6 @@ impl RunningTracker {
             .map(|window| window.hwnd)
             .collect()
     }
-    /// Match a known AppUserModelID directly; a missing window AUMID is never guessed from a host exe.
-    pub fn windows_for_aumid(&self, aumid: &str) -> Vec<HWND> {
-        self.windows
-            .values()
-            .filter(|window| window.aumid.as_deref() == Some(aumid))
-            .filter(|window| live_record(window))
-            .map(|window| window.hwnd)
-            .collect()
-    }
     /// Apply the wParam/lParam of this window's registered SHELLHOOK message.
     /// Unknown events and windows that do not qualify for the snapshot return None.
     pub fn handle_shell_message(&mut self, wparam: WPARAM, lparam: LPARAM) -> Option<Change> {
