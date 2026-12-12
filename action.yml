@@ -26,6 +26,10 @@ inputs:
     description: "Emit JSON output instead of human-readable summary (true | false)"
     required: false
     default: "false"
+  github-annotations:
+    description: "Emit native GitHub Actions ::error/::warning PR annotations (true | false)"
+    required: false
+    default: "true"
 
 runs:
   using: "composite"
@@ -39,6 +43,7 @@ runs:
         INPUT_GIT_RANGE: ${{ inputs.git-range }}
         INPUT_FAIL_ON_HIGH: ${{ inputs.fail-on-high }}
         INPUT_JSON: ${{ inputs.json }}
+        INPUT_GITHUB_ANNOTATIONS: ${{ inputs.github-annotations }}
       run: |
         set -euo pipefail
 
@@ -68,6 +73,8 @@ runs:
           fi
           if [ "${INPUT_JSON}" = "true" ]; then
             MCP_ARGS+=("--json")
+          elif [ "${INPUT_GITHUB_ANNOTATIONS}" = "true" ]; then
+            MCP_ARGS+=("--github-annotations")
           fi
           "${BIN}" "${MCP_ARGS[@]}"
         fi
@@ -76,6 +83,8 @@ runs:
           GIT_ARGS=("git-guard" "--repo" "${INPUT_PATH}" "--range" "${INPUT_GIT_RANGE}")
           if [ "${INPUT_JSON}" = "true" ]; then
             GIT_ARGS+=("--json")
+          elif [ "${INPUT_GITHUB_ANNOTATIONS}" = "true" ]; then
+            GIT_ARGS+=("--github-annotations")
           fi
           "${BIN}" "${GIT_ARGS[@]}"
         fi

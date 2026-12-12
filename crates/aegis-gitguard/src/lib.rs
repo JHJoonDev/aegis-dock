@@ -833,9 +833,10 @@ fn contains_forbidden_gemini_media_api(text: &str) -> bool {
 }
 
 const MAX_BLOB_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+const MIN_PRINTABLE_RUN_BYTES: usize = 8;
 
-/// Return `true` if `path` is a known binary media/font/audio asset extension whose raw bytes
-/// should not be scanned as UTF-8 text (path rules still apply to every file).
+/// Return `true` if `path` carries a known binary media/font/audio extension.
+/// Never used alone to skip scanning; always paired with [`has_verified_media_magic`].
 fn is_binary_media_asset_path(path: &str) -> bool {
     let lower = path.trim().replace('\\', "/").to_ascii_lowercase();
     matches!(
@@ -855,7 +856,6 @@ fn is_binary_media_asset_path(path: &str) -> bool {
                 | "woff2"
                 | "ttf"
                 | "otf"
-                | "bmp"
                 | "wav"
                 | "mp3"
                 | "ogg"
@@ -864,10 +864,86 @@ fn is_binary_media_asset_path(path: &str) -> bool {
     )
 }
 
-/// Decode UTF-8 or UTF-16 (LE/BE BOM or alternating-NUL) blobs, returning `None` for
-/// non-UTF-16 binary blobs containing NUL bytes so compressed media/binary files do not trigger
-/// false-positive text matches.
-fn decode_text_blob(raw: &[u8]) -> Option<String> {
+/// Return `true` only when `raw` begins with a real binary media/font/audio magic signature.
+/// Text files renamed to `.png`/`.gif`/`.mp4` fail this check and receive full text scanning.
+fn has_verified_media_magic(raw: &[u8]) -> bool {
+    // GIF87a / GIF89a
+    if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
+        return true;
+    }
+    // PNG signature
+    if raw.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return true;
+    }
+    // ISO BMFF (MP4 / MOV / AVIF / M4V)
+    if raw.len() >= 12 && &raw[4..8] == b"ftyp" {
+        return true;
+    }
+    // RIFF container (WEBP / WAVE / AVI)
+    if raw.len() >= 12
+        && &raw[0..4] == b"RIFF"
+        && matches!(&raw[8..12], b"WEBP" | b"WAVE" | b"AVI ")
+    {
+        return true;
+    }
+    // JPEG SOI + marker
+    if raw.len() >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF {
+        return true;
+    }
+    // Windows ICO
+    if raw.len() >= 6 && raw[..4] == [0x00, 0x00, 0x01, 0x00] {
+        return true;
+    }
+    // WebM / Matroska (EBML), Ogg, FLAC, MP3 ID3, WOFF/WOFF2/OTF/TTF
+    raw.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+        || raw.starts_with(b"OggS")
+        || raw.starts_with(b"fLaC")
+        || raw.starts_with(b"ID3")
+        || raw.starts_with(b"wOFF")
+        || raw.starts_with(b"wOF2")
+        || raw.starts_with(b"OTTO")
+        || raw.starts_with(&[0x00, 0x01, 0x00, 0x00])
+}
+
+/// Extract contiguous ASCII printable runs (including whitespace/newlines so multi-line PEM blocks
+/// stay intact) of length `>= min_run` from binary blobs containing NUL bytes (`strings`-style).
+fn extract_printable_runs(raw: &[u8], min_run: usize) -> String {
+    let mut out = String::new();
+    let mut start: Option<usize> = None;
+    for (i, &b) in raw.iter().enumerate() {
+        let printable = b.is_ascii_graphic() || matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+        if printable {
+            if start.is_none() {
+                start = Some(i);
+            }
+        } else if let Some(s) = start.take() {
+            if i - s >= min_run {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                if let Ok(run) = std::str::from_utf8(&raw[s..i]) {
+                    out.push_str(run);
+                }
+            }
+        }
+    }
+    if let Some(s) = start {
+        if raw.len() - s >= min_run {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            if let Ok(run) = std::str::from_utf8(&raw[s..]) {
+                out.push_str(run);
+            }
+        }
+    }
+    out
+}
+
+/// Decode UTF-8, UTF-16 (LE/BE BOM or alternating-NUL), or `strings`-style printable runs (`>= 8`
+/// bytes) when a non-UTF-16 blob contains NUL bytes, so binary/SQLite/NUL-prefixed blobs never
+/// evade secret or policy scanning.
+fn decode_blob_text(raw: &[u8]) -> String {
     if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
         let units: Vec<u16> = raw[2..]
             .as_chunks::<2>()
@@ -875,7 +951,7 @@ fn decode_text_blob(raw: &[u8]) -> Option<String> {
             .iter()
             .map(|c| u16::from_le_bytes(*c))
             .collect();
-        return Some(String::from_utf16_lossy(&units));
+        return String::from_utf16_lossy(&units);
     }
     if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
         let units: Vec<u16> = raw[2..]
@@ -884,7 +960,7 @@ fn decode_text_blob(raw: &[u8]) -> Option<String> {
             .iter()
             .map(|c| u16::from_be_bytes(*c))
             .collect();
-        return Some(String::from_utf16_lossy(&units));
+        return String::from_utf16_lossy(&units);
     }
     let sample_len = raw.len().min(512) & !1;
     if sample_len >= 8 {
@@ -901,7 +977,7 @@ fn decode_text_blob(raw: &[u8]) -> Option<String> {
                 .iter()
                 .map(|c| u16::from_le_bytes(*c))
                 .collect();
-            return Some(String::from_utf16_lossy(&units));
+            return String::from_utf16_lossy(&units);
         }
         let even_nuls = sample_chunks
             .iter()
@@ -914,18 +990,13 @@ fn decode_text_blob(raw: &[u8]) -> Option<String> {
                 .iter()
                 .map(|c| u16::from_be_bytes(*c))
                 .collect();
-            return Some(String::from_utf16_lossy(&units));
+            return String::from_utf16_lossy(&units);
         }
     }
     if raw.contains(&0) {
-        return None;
+        return extract_printable_runs(raw, MIN_PRINTABLE_RUN_BYTES);
     }
-    Some(String::from_utf8_lossy(raw).into_owned())
-}
-
-#[cfg(test)]
-fn decode_blob_text(raw: &[u8]) -> String {
-    decode_text_blob(raw).unwrap_or_else(|| String::from_utf8_lossy(raw).into_owned())
+    String::from_utf8_lossy(raw).into_owned()
 }
 
 fn is_valid_oid(s: &str) -> bool {
@@ -975,7 +1046,7 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
     let policy = SanitizePolicy::load_from_repo(repo)?;
     let mut finding_set = BTreeSet::new();
     let mut checked = BTreeSet::new();
-    let mut blob_cache: HashMap<String, BTreeSet<&'static str>> = HashMap::new();
+    let mut blob_cache: HashMap<String, (BTreeSet<&'static str>, bool)> = HashMap::new();
 
     for spec in ranges {
         let head = spec.split("..").last().unwrap_or(spec);
@@ -1047,20 +1118,8 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                 if kind != "blob" {
                     return Err("Changed submodule requires manual publication review.".into());
                 }
-                let mut blob_hits = if is_binary_media_asset_path(&path) {
-                    let size_out = run_git(repo, &["cat-file", "-s", oid])?;
-                    let blob_size: u64 = String::from_utf8_lossy(&size_out)
-                        .trim()
-                        .parse()
-                        .unwrap_or(u64::MAX);
-                    if blob_size > MAX_BLOB_SCAN_BYTES {
-                        let mut set = BTreeSet::new();
-                        set.insert("oversized-blob");
-                        set
-                    } else {
-                        BTreeSet::new()
-                    }
-                } else if let Some(cached) = blob_cache.get(oid) {
+                let (mut blob_hits, verified_media_magic) = if let Some(cached) = blob_cache.get(oid)
+                {
                     cached.clone()
                 } else {
                     let size_out = run_git(repo, &["cat-file", "-s", oid])?;
@@ -1071,23 +1130,26 @@ fn scan_resolved_ranges(repo: &Path, ranges: &[String]) -> Result<ScanReport, St
                     let computed = if blob_size > MAX_BLOB_SCAN_BYTES {
                         let mut set = BTreeSet::new();
                         set.insert("oversized-blob");
-                        set
+                        (set, false)
                     } else {
                         let raw = run_git(repo, &["cat-file", "blob", oid])?;
-                        if let Some(decoded) = decode_text_blob(&raw) {
-                            inspect_text_rules(&decoded, &policy)
-                        } else {
-                            BTreeSet::new()
-                        }
+                        let verified_magic = has_verified_media_magic(&raw);
+                        let text = decode_blob_text(&raw);
+                        (inspect_text_rules(&text, &policy), verified_magic)
                     };
                     blob_cache.insert(oid.clone(), computed.clone());
                     computed
                 };
+                let is_verified_media =
+                    verified_media_magic && is_binary_media_asset_path(&path);
                 if blob_hits.contains("email")
-                    && policy
-                        .email_exempt_paths
-                        .iter()
-                        .any(|ex| !ex.is_empty() && path.to_ascii_lowercase().contains(&ex.to_ascii_lowercase()))
+                    && (is_verified_media
+                        || policy.email_exempt_paths.iter().any(|ex| {
+                            !ex.is_empty()
+                                && path
+                                    .to_ascii_lowercase()
+                                    .contains(&ex.to_ascii_lowercase())
+                        }))
                 {
                     blob_hits.remove("email");
                 }
@@ -1707,36 +1769,49 @@ mod tests {
     }
 
     #[test]
-    fn skips_text_rules_for_binary_media_and_nul_blobs_while_blocking_txt_and_utf16_secrets() {
+    fn binary_media_magic_relaxes_only_email_and_never_bypasses_fake_extensions_or_nul_secrets() {
         let repo = temp_repo();
-
-        // 1. Binary .gif and .mp4 blobs containing NUL + email-like byte sequences -> 0 findings
-        let mut gif_bytes = b"GIF89a\x00\x01\x00\x01\x80\x00\x00".to_vec();
-        gif_bytes.extend_from_slice(
-            format!("user{}example.com alice{}personal-domain.ba\x00\x3b", "@", "@").as_bytes(),
+        let fake_pem = format!(
+            "{}RSA {}{}\nMIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7M\n{}RSA {}{}\n",
+            concat!("-----BE", "GIN "),
+            concat!("PRIVATE ", "KEY"),
+            "-----",
+            concat!("-----E", "ND "),
+            concat!("PRIVATE ", "KEY"),
+            "-----"
         );
+        let personal_email = format!("alice{}personal-domain.ba", "@");
+
+        // 1. Verified binary .gif, .mp4, .png, .webp, .jpg with random email-like bytes (no secrets) -> PASS
+        let mut gif_bytes = b"GIF89a\x00\x01\x00\x01\x80\x00\x00".to_vec();
+        gif_bytes.extend_from_slice(format!("{personal_email}\x00\x3b").as_bytes());
         fs::write(repo.join("hero.gif"), &gif_bytes).unwrap();
 
         let mut mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom".to_vec();
-        mp4_bytes.extend_from_slice(
-            format!("user{}example.com dev{}corp-internal.ba\x00", "@", "@").as_bytes(),
-        );
+        mp4_bytes.extend_from_slice(format!("dev{}corp-internal.ba\x00", "@").as_bytes());
         mp4_bytes.push(0xFF);
         fs::write(repo.join("launch.mp4"), &mp4_bytes).unwrap();
 
-        // Non-media extension with NUL bytes (non-UTF-16 binary blob) -> 0 findings
-        let mut bin_bytes = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00".to_vec();
-        bin_bytes.extend_from_slice(format!("alice{}personal-domain.ba\x00", "@").as_bytes());
-        fs::write(repo.join("artifact.bin"), &bin_bytes).unwrap();
+        let mut png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
+        png_bytes.extend_from_slice(format!("{personal_email}\x00").as_bytes());
+        fs::write(repo.join("real.png"), &png_bytes).unwrap();
+
+        let mut webp_bytes = b"RIFF\x24\x00\x00\x00WEBP".to_vec();
+        webp_bytes.extend_from_slice(format!("{personal_email}\x00").as_bytes());
+        fs::write(repo.join("real.webp"), &webp_bytes).unwrap();
+
+        let mut jpg_bytes = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        jpg_bytes.extend_from_slice(format!("{personal_email}\x00").as_bytes());
+        fs::write(repo.join("real.jpg"), &jpg_bytes).unwrap();
 
         assert!(Command::new("git")
-            .args(["add", "hero.gif", "launch.mp4", "artifact.bin"])
+            .args(["add", "hero.gif", "launch.mp4", "real.png", "real.webp", "real.jpg"])
             .current_dir(&repo)
             .status()
             .unwrap()
             .success());
         assert!(Command::new("git")
-            .args(["commit", "-q", "-m", "add binary media assets"])
+            .args(["commit", "-q", "-m", "add verified binary media assets"])
             .current_dir(&repo)
             .status()
             .unwrap()
@@ -1744,17 +1819,133 @@ mod tests {
         let media_report = scan_range(&repo, "HEAD").unwrap();
         assert!(
             media_report.is_clean(),
-            "binary media/NUL blobs must not trigger false-positive text findings: {media_report:?}"
+            "verified binary media must relax compressed-stream email noise: {media_report:?}"
         );
 
-        // 2. Normal .txt with personal email/secret -> MUST still be blocked
+        // 2. Regression (a): text file disguised with .png extension (no PNG magic) -> MUST BLOCK email + secret
+        let _ = git_commit(
+            &repo,
+            "a_text_named.png",
+            &format!("{fake_pem}\ncontact={personal_email}\n"),
+            "add disguised png",
+        );
+        let fake_png_rep = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(
+            fake_png_rep
+                .findings
+                .iter()
+                .any(|f| f.location == "blob" && f.categories.contains("secret") && f.categories.contains("email")),
+            "disguised .png text file must block both secret and email: {fake_png_rep:?}"
+        );
+
+        // 3. Regression (b): .txt starting with a leading NUL byte -> MUST BLOCK email + secret
+        let mut nul_txt = vec![0x00u8];
+        nul_txt.extend_from_slice(format!("{fake_pem}\ncontact={personal_email}\n").as_bytes());
+        fs::write(repo.join("nul_prefixed.txt"), &nul_txt).unwrap();
+        assert!(Command::new("git")
+            .args(["add", "nul_prefixed.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add nul-prefixed secret txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let nul_txt_rep = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(
+            nul_txt_rep
+                .findings
+                .iter()
+                .any(|f| f.location == "blob" && f.categories.contains("secret") && f.categories.contains("email")),
+            "NUL-prefixed .txt must block both secret and email: {nul_txt_rep:?}"
+        );
+
+        // 4. Regression (c): SQLite-style header with NULs + secret/email -> MUST BLOCK email + secret
+        let mut sqlite_blob = b"SQLite format 3\x00\x10\x00\x01\x01\x00\x40\x20\x20\x00\x00\x00\x01".to_vec();
+        sqlite_blob.extend_from_slice(format!("{fake_pem}\x00\x00{personal_email}\x00").as_bytes());
+        fs::write(repo.join("cache_dump.dat"), &sqlite_blob).unwrap();
+        assert!(Command::new("git")
+            .args(["add", "cache_dump.dat"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add sqlite-style blob with secret"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let sqlite_rep = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(
+            sqlite_rep
+                .findings
+                .iter()
+                .any(|f| f.location == "blob" && f.categories.contains("secret") && f.categories.contains("email")),
+            "SQLite-style NUL blob must block both secret and email: {sqlite_rep:?}"
+        );
+
+        // 5. Polyglot verified PNG (PEM key) & verified WEBP (vendor API token) -> MUST STILL BLOCK secret
+        let mut polyglot_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00".to_vec();
+        polyglot_png.extend_from_slice(fake_pem.as_bytes());
+        fs::write(repo.join("polyglot_secret.png"), &polyglot_png).unwrap();
+        assert!(Command::new("git")
+            .args(["add", "polyglot_secret.png"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add polyglot png with secret"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let polyglot_rep = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(
+            polyglot_rep
+                .findings
+                .iter()
+                .any(|f| f.location == "blob" && f.categories.contains("secret")),
+            "polyglot PNG with hidden secret must still block secret: {polyglot_rep:?}"
+        );
+
+        let vendor_token = format!("{}{}", concat!("sk-", "proj-"), "Aa11Bb22Cc33Dd44Ee55Ff66");
+        let mut polyglot_webp = b"RIFF\x40\x00\x00\x00WEBP\x00\x00".to_vec();
+        polyglot_webp.extend_from_slice(format!("EXIF={vendor_token}\x00").as_bytes());
+        fs::write(repo.join("polyglot_token.webp"), &polyglot_webp).unwrap();
+        assert!(Command::new("git")
+            .args(["add", "polyglot_token.webp"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "add polyglot webp with vendor token"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        let webp_tok_rep = scan_range(&repo, "HEAD~1..HEAD").unwrap();
+        assert!(
+            webp_tok_rep
+                .findings
+                .iter()
+                .any(|f| f.location == "blob" && f.categories.contains("secret")),
+            "polyglot WEBP with vendor API token must still block secret: {webp_tok_rep:?}"
+        );
+
+        // 6. Normal .txt control with secret -> MUST BLOCK
         let secret_val = format!("{}{}", concat!("gh", "p_"), "Aa11Bb22Cc33Dd44Ee55Ff66");
         let _ = git_commit(&repo, "notes.txt", &format!("token={secret_val}\n"), "add txt secret");
         let txt_report = scan_range(&repo, "HEAD~1..HEAD").unwrap();
         assert!(!txt_report.is_clean());
         assert!(txt_report.findings.iter().any(|f| f.categories.contains("secret")));
 
-        // 3. UTF-16LE BOM and heuristic (no-BOM) secret blobs -> MUST still be blocked
+        // 7. UTF-16LE BOM and heuristic (no-BOM) secret blobs -> MUST BLOCK
         let utf16_secret = concat!("api_key=", "ZzYyXxWw1234567890Ab");
         let mut utf16_bom = vec![0xFFu8, 0xFEu8];
         for u in utf16_secret.encode_utf16() {

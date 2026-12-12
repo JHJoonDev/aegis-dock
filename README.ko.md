@@ -7,6 +7,14 @@
     <a href="README.ko.md"><strong>한국어</strong></a>
   </p>
   <p>
+    <a href="https://github.com/JHJoonDev/aegis-dock/actions/workflows/ci.yml"><img alt="CI Status" src="https://github.com/JHJoonDev/aegis-dock/actions/workflows/ci.yml/badge.svg" /></a>
+    <img alt="CLI &amp; Action: Linux · macOS · Windows" src="https://img.shields.io/badge/CLI%20%26%20Action-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-111318?style=flat-square" />
+    <img alt="Desktop Dock: Windows 11 x64" src="https://img.shields.io/badge/Desktop%20Dock-Windows%2011%20x64-111318?style=flat-square" />
+    <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-111318?style=flat-square" />
+    <img alt="Telemetry: Zero" src="https://img.shields.io/badge/Telemetry-Zero-22C55E?style=flat-square" />
+    <img alt="Releases: SHA-256 Verified" src="https://img.shields.io/badge/Releases-SHA--256%20Verified-111318?style=flat-square" />
+  </p>
+  <p>
     <em>10대 AI 코딩 에이전트를 오프라인으로 지켜주는 순수 Rust + Win32 네이티브 데스크톱 독입니다.</em>
   </p>
   <p>

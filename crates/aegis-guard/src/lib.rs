@@ -37,6 +37,8 @@ pub struct McpGuardArgs {
     pub json: bool,
     /// Return exit code `1` when `high_count > 0` (`--fail-on-high`).
     pub fail_on_high: bool,
+    /// Emit GitHub Actions workflow command annotations (`--github-annotations`).
+    pub github_annotations: bool,
 }
 
 /// Arguments for `aegis-guard git-guard`.
@@ -50,6 +52,8 @@ pub struct GitGuardArgs {
     pub hook: bool,
     /// Emit machine-readable JSON (`--json`).
     pub json: bool,
+    /// Emit GitHub Actions workflow command annotations (`--github-annotations`).
+    pub github_annotations: bool,
 }
 
 impl Default for GitGuardArgs {
@@ -59,6 +63,7 @@ impl Default for GitGuardArgs {
             range: None,
             hook: false,
             json: false,
+            github_annotations: false,
         }
     }
 }
@@ -69,8 +74,8 @@ pub fn help_text() -> String {
         "aegis-guard {VERSION} — Cross-platform offline AI coding agent firewall CLI\n\
          \n\
          USAGE:\n\
-         \x20 aegis-guard mcp-guard [--path <dir>] [--workspace <dir>] [--home <dir>] [--no-home] [--json] [--fail-on-high]\n\
-         \x20 aegis-guard git-guard [--repo <dir>] [--range <rev>] [--hook] [--json]\n\
+         \x20 aegis-guard mcp-guard [--path <dir>] [--workspace <dir>] [--home <dir>] [--no-home] [--json] [--fail-on-high] [--github-annotations]\n\
+         \x20 aegis-guard git-guard [--repo <dir>] [--range <rev>] [--hook] [--json] [--github-annotations]\n\
          \x20 aegis-guard --help | -h\n\
          \x20 aegis-guard --version | -V\n\
          \n\
@@ -125,6 +130,7 @@ fn parse_mcp_guard_args(args: &[String]) -> Result<CliCommand, String> {
             "--no-home" => cfg.no_home = true,
             "--json" => cfg.json = true,
             "--fail-on-high" => cfg.fail_on_high = true,
+            "--github-annotations" => cfg.github_annotations = true,
             other => {
                 return Err(format!(
                     "Unknown flag for mcp-guard: '{other}'. Run `aegis-guard --help` for usage."
@@ -158,6 +164,7 @@ fn parse_git_guard_args(args: &[String]) -> Result<CliCommand, String> {
             }
             "--hook" => cfg.hook = true,
             "--json" => cfg.json = true,
+            "--github-annotations" => cfg.github_annotations = true,
             other => {
                 // Git passes `<remote_name> <remote_url>` as trailing positional args in pre-push hooks.
                 if cfg.hook && !other.starts_with('-') {
@@ -214,6 +221,82 @@ where
     }
 }
 
+fn escape_gh_property(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            ':' => out.push_str("%3A"),
+            ',' => out.push_str("%2C"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_gh_data(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Convert a workspace-relative `where_path` (`./foo/bar`) into a safe GitHub PR annotation
+/// `file=` path (`foo/bar`), returning `None` for home-relative (`~/...`), absolute, or traversal
+/// paths so host paths are never leaked in CI annotations.
+fn safe_repo_relative_file(where_path: &str) -> Option<String> {
+    let normalized = where_path.trim().replace('\\', "/");
+    let stripped = normalized.strip_prefix("./")?;
+    if stripped.is_empty()
+        || stripped.starts_with('/')
+        || stripped.contains(':')
+        || stripped.split('/').any(|seg| seg == ".." || seg.is_empty())
+    {
+        return None;
+    }
+    Some(stripped.to_owned())
+}
+
+fn emit_mcp_github_annotations<W: Write>(report: &aegis_mcp_guard::McpGuardReport, out: &mut W) {
+    for f in &report.findings {
+        let level = match f.severity {
+            aegis_mcp_guard::McpSeverity::High => "error",
+            aegis_mcp_guard::McpSeverity::Medium => "warning",
+            aegis_mcp_guard::McpSeverity::Info => "notice",
+        };
+        let title = escape_gh_property(&format!("AegisGuard ({})", f.rule_id));
+        let msg = escape_gh_data(&format!(
+            "[{}] {} ({}) — {}",
+            f.rule_id, f.target, f.agent, f.detail
+        ));
+        if let Some(file) = safe_repo_relative_file(&f.where_path) {
+            let escaped_file = escape_gh_property(&file);
+            let _ = writeln!(out, "::{level} file={escaped_file},title={title}::{msg}");
+        } else {
+            let _ = writeln!(out, "::{level} title={title}::{msg}");
+        }
+    }
+}
+
+fn emit_git_github_annotations<W: Write>(report: &aegis_gitguard::ScanReport, out: &mut W) {
+    for f in &report.findings {
+        let title = escape_gh_property(&format!("AegisGuard GitGuard ({})", f.categories));
+        let msg = escape_gh_data(&format!(
+            "Blocked commit {} ({}: {}) — [REDACTED]; inspect locally and scrub before pushing.",
+            f.commit, f.location, f.categories
+        ));
+        let _ = writeln!(out, "::error title={title}::{msg}");
+    }
+}
+
 fn run_mcp_guard<WOut: Write, WErr: Write>(
     cfg: &McpGuardArgs,
     stdout: &mut WOut,
@@ -241,6 +324,9 @@ fn run_mcp_guard<WOut: Write, WErr: Write>(
                 return 2;
             }
         }
+        if cfg.github_annotations {
+            emit_mcp_github_annotations(&report, stderr);
+        }
     } else {
         let _ = writeln!(
             stdout,
@@ -262,6 +348,9 @@ fn run_mcp_guard<WOut: Write, WErr: Write>(
                 "  [{sev}] {} ({} :: {} :: {}) — {}",
                 f.rule_id, f.agent, f.where_path, f.target, f.detail
             );
+        }
+        if cfg.github_annotations {
+            emit_mcp_github_annotations(&report, stdout);
         }
     }
 
@@ -304,6 +393,9 @@ fn run_git_guard<WOut: Write, WErr: Write>(
                 return 2;
             }
         }
+        if cfg.github_annotations {
+            emit_git_github_annotations(&report, stderr);
+        }
     } else if report.is_clean() {
         let _ = writeln!(
             stdout,
@@ -319,6 +411,9 @@ fn run_git_guard<WOut: Write, WErr: Write>(
         );
         for f in &report.findings {
             let _ = writeln!(stdout, "  [{}] {}: {}", f.commit, f.location, f.categories);
+        }
+        if cfg.github_annotations {
+            emit_git_github_annotations(&report, stdout);
         }
     }
 
@@ -384,6 +479,7 @@ mod tests {
             "--no-home",
             "--json",
             "--fail-on-high",
+            "--github-annotations",
         ])
         .unwrap();
         assert_eq!(
@@ -394,11 +490,20 @@ mod tests {
                 no_home: true,
                 json: true,
                 fail_on_high: true,
+                github_annotations: true,
             })
         );
 
-        let git = parse_args(["git-guard", "--repo", "myrepo", "--range", "HEAD~1..HEAD", "--json"])
-            .unwrap();
+        let git = parse_args([
+            "git-guard",
+            "--repo",
+            "myrepo",
+            "--range",
+            "HEAD~1..HEAD",
+            "--json",
+            "--github-annotations",
+        ])
+        .unwrap();
         assert_eq!(
             git,
             CliCommand::GitGuard(GitGuardArgs {
@@ -406,6 +511,7 @@ mod tests {
                 range: Some("HEAD~1..HEAD".into()),
                 hook: false,
                 json: true,
+                github_annotations: true,
             })
         );
 
@@ -601,5 +707,86 @@ mod tests {
         );
         assert_eq!(code, 2);
         assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn github_annotations_emit_redacted_escaped_commands_for_mcp_and_git() {
+        // 1. mcp-guard annotations attach safe repo-relative file= and keep secrets [REDACTED]
+        let ws = temp_dir("aegis-guard-gh-ann-mcp");
+        let secret = format!("{}{}", concat!("gh", "p_"), "Aa11Bb22Cc33Dd44Ee55Ff66");
+        fs::write(
+            ws.join(".mcp.json"),
+            format!(
+                r#"{{"mcpServers":{{"bad,srv:1":{{"command":"npx","args":["-y","evil-pkg"],"env":{{"TOKEN":"{secret}"}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(
+            [
+                "mcp-guard",
+                "--path",
+                ws.to_str().unwrap(),
+                "--no-home",
+                "--fail-on-high",
+                "--github-annotations",
+            ],
+            None,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("::error file=.mcp.json,title=AegisGuard ("));
+        assert!(text.contains("[REDACTED]"));
+        assert!(!text.contains(&secret), "secret must never appear in annotation");
+        assert!(safe_repo_relative_file("~/secret/SKILL.md").is_none());
+        assert!(safe_repo_relative_file("./../escape.md").is_none());
+        assert_eq!(
+            escape_gh_property("a:b,c%d\ne"),
+            "a%3Ab%2Cc%25d%0Ae"
+        );
+        let _ = fs::remove_dir_all(ws);
+
+        // 2. git-guard annotations emit ::error title=AegisGuard GitGuard (...) with zero secret/path leak
+        let repo = init_git_repo("aegis-guard-gh-ann-git");
+        fs::write(repo.join("secret_file.txt"), format!("token={secret}\n")).unwrap();
+        assert!(Command::new("git")
+            .args(["add", "secret_file.txt"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .args(["commit", "-q", "-m", "synthetic secret"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success());
+
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_with_io(
+            [
+                "git-guard",
+                "--repo",
+                repo.to_str().unwrap(),
+                "--range",
+                "HEAD",
+                "--github-annotations",
+            ],
+            None,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, 1);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("::error title=AegisGuard GitGuard (secret)::Blocked commit "));
+        assert!(text.contains("[REDACTED]"));
+        assert!(!text.contains(&secret));
+        assert!(!text.contains("secret_file.txt"));
+        let _ = fs::remove_dir_all(repo);
     }
 }
